@@ -1,0 +1,6 @@
+{
+  "name": "TES",
+  "title": "triethylsilyl",
+  "category": "Silyl",
+  "smiles": "*[Si](CC)(CC)CC"
+}

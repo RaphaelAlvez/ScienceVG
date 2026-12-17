@@ -1,0 +1,402 @@
+// Editing operations on a document. No DOM and no interaction state.
+import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing } from './model.js';
+import { bounds, objectBox, doubleSide } from './render.js';
+import { setPath, pathPoints } from './path.js';
+
+export const DEG = Math.PI / 180;
+
+/** Direction from a to b. */
+const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+
+/** Bring an angle into the range -180° to 180°. */
+const norm = t => Math.atan2(Math.sin(t), Math.cos(t));
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** Direction a chemist would draw the next bond from this atom. */
+export function bestAngle(doc, id, order = 1, adj = adjacency(doc)) {
+  const a = doc.atoms[id], nb = adj[id], L = doc.style.bondLength;
+  if (!nb.length) return -30 * DEG;
+  if (nb.length === 1) {
+    const t = ang(a, nb[0].o), far = adj[nb[0].o.id].filter(n => n.o.id !== id);
+    if (nb[0].b.order === 3 || order === 3 || (nb[0].b.order === 2 && order === 2)) return t + Math.PI;
+    const opts = [t + 120 * DEG, t - 120 * DEG];
+    if (far.length) { // zig-zag: stay away from what hangs off the neighbour
+      const room = s => Math.min(...far.map(f => dist(f.o, { x: a.x + Math.cos(s) * L, y: a.y + Math.sin(s) * L })));
+      const [p, q] = opts.map(room);
+      if (Math.abs(p - q) > 0.5) return p > q ? opts[0] : opts[1];
+    }
+    const flat = s => Math.abs(Math.sin(s)) - 0.01 * Math.cos(s); // prefer sideways, then rightwards
+    return flat(opts[0]) <= flat(opts[1]) ? opts[0] : opts[1];
+  }
+  const ts = nb.map(n => ang(a, n.o)).sort((x, y) => x - y);
+  let best = 0, gap = -1;
+  ts.forEach((t, i) => {
+    const g = (i + 1 < ts.length ? ts[i + 1] : ts[0] + 2 * Math.PI) - t;
+    if (g > gap + 1e-3) {
+      gap = g;
+      best = t + g / 2;
+    }
+  });
+  return best;
+}
+
+/** The closest atom within distance r of a point. `skip` is a set of ids to ignore. */
+export function atomNear(doc, p, r, skip) {
+  let best = null, d = r;
+  for (const a of Object.values(doc.atoms)) {
+    if (skip?.has(a.id)) continue;
+    const k = dist(a, p);
+    if (k < d) {
+      d = k;
+      best = a;
+    }
+  }
+  return best;
+}
+
+/** Grow a bond with a new atom from an atom. An atom that is already there is joined instead. Returns the atom at the far end. */
+export function sprout(doc, id, props = {}, angle = bestAngle(doc, id, props.order), len = doc.style.bondLength) {
+  const a = doc.atoms[id], p = { x: a.x + Math.cos(angle) * len, y: a.y + Math.sin(angle) * len };
+  const hit = atomNear(doc, p, doc.style.bondLength * 0.3, new Set([id])) || addAtom(doc, p.x, p.y);
+  addBond(doc, id, hit.id, props);
+  return hit;
+}
+
+/* ---------- rings ---------- */
+const CHAIR = [[0, 0], [0.5, -0.866], [1.466, -0.607], [2.432, -0.866], [1.932, 0], [0.966, -0.259]];
+
+/** ring = { n, aromatic, chair }; placed on empty space (at), an atom or a bond. */
+export function addRing(doc, ring, { at, atom, bond, angle, mouse }) {
+  const L = doc.style.bondLength, adj = adjacency(doc);
+  if (ring.chair) {
+    const a = doc.atoms[atom] || (bond && doc.atoms[doc.bonds[bond].a]);
+    const o = a ? { x: a.x, y: a.y } : { x: at.x - 1.216 * L, y: at.y + 0.433 * L };
+    return closeRing(doc, CHAIR.map(([x, y]) => ({ x: x * L + o.x, y: y * L + o.y })), false);
+  }
+  const n = ring.n, step = 2 * Math.PI / n, R = L / (2 * Math.sin(Math.PI / n));
+  const polygon = (c, r, t0, dir = 1) =>
+    Array.from({ length: n }, (_, i) => ({ x: c.x + r * Math.cos(t0 + dir * step * i), y: c.y + r * Math.sin(t0 + dir * step * i) }));
+  if (bond) {
+    const b = doc.bonds[bond], A = doc.atoms[b.a], B = doc.atoms[b.b], l = dist(A, B), ux = (B.x - A.x) / l, uy = (B.y - A.y) / l;
+    const side = p => ux * (p.y - A.y) - uy * (p.x - A.x);
+    const crowd = [...adj[b.a], ...adj[b.b]].filter(m => m.b !== b).reduce((s, m) => s + Math.sign(Math.round(side(m.o))), 0);
+    const old = shortestPath(adj, b.a, b.b, bond); // never fuse on top of a ring the bond already belongs to
+    const taken = old && old.length < 9 ? Math.sign(old.reduce((t, i) => t + side(doc.atoms[i]), 0)) : 0;
+    const s = taken ? -taken : crowd ? -Math.sign(crowd) : (mouse && side(mouse) < 0 ? -1 : 1);
+    const r = l / (2 * Math.sin(Math.PI / n)), h = r * Math.cos(Math.PI / n);
+    const c = { x: (A.x + B.x) / 2 - uy * h * s, y: (A.y + B.y) / 2 + ux * h * s }, t0 = ang(c, A);
+    return closeRing(doc, polygon(c, r, t0, Math.sign(norm(ang(c, B) - t0)) || 1), ring.aromatic);
+  }
+  if (atom) {
+    const a = doc.atoms[atom], t = angle ?? bestAngle(doc, atom);
+    return closeRing(doc, polygon({ x: a.x + R * Math.cos(t), y: a.y + R * Math.sin(t) }, R, t + Math.PI), ring.aromatic);
+  }
+  return closeRing(doc, polygon(at, R, angle ?? -Math.PI / 2 + (n % 4 === 0 ? step / 2 : 0)), ring.aromatic);
+}
+
+/** Turn the corner points of a ring into atoms and bonds, reusing atoms that are already there. */
+function closeRing(doc, pts, aromatic) {
+  const ids = pts.map(p => (atomNear(doc, p, doc.style.bondLength * 0.25) || addAtom(doc, p.x, p.y)).id), n = ids.length;
+  const edges = ids.map((id, i) => findBond(doc, id, ids[(i + 1) % n]) || addBond(doc, id, ids[(i + 1) % n]));
+  if (aromatic) {
+    const adj = adjacency(doc), busy = id => adj[id].some(m => m.b.order > 1 && !edges.includes(m.b));
+    const plan = s => { // alternate double bonds without overloading atoms that already have one
+      const used = new Set(ids.filter(busy));
+      edges.forEach((e, i) => {
+        if (e.order > 1) {
+          used.add(ids[i]);
+          used.add(ids[(i + 1) % n]);
+        }
+      });
+      return edges.filter((e, i) => {
+        const a = ids[i], b = ids[(i + 1) % n];
+        if (i % 2 !== s || used.has(a) || used.has(b)) return false;
+        used.add(a);
+        used.add(b);
+        return true;
+      });
+    };
+    const p = [plan(1), plan(0)];
+    (p[0].length >= p[1].length ? p[0] : p[1]).forEach(e => {
+      e.order = 2;
+      e.type = 'plain';
+    });
+  }
+  return ids;
+}
+
+/* ---------- structure edits ---------- */
+/** Delete atoms, bonds and objects, and the bonds that lose an atom. */
+export function removeIds(doc, ids) {
+  const touched = new Set();
+  for (const b of Object.values(doc.bonds)) if (ids.has(b.id) || ids.has(b.a) || ids.has(b.b)) {
+    touched.add(b.a);
+    touched.add(b.b);
+    delete doc.bonds[b.id];
+  }
+  for (const id of ids) {
+    delete doc.atoms[id];
+    delete doc.objects[id];
+    delete doc.rings[id];
+  }
+  const adj = adjacency(doc); // bare carbons left without a bond go too
+  for (const id of touched) {
+    const a = doc.atoms[id];
+    if (a && !adj[id].length && a.el === 'C' && !a.show && !a.charge) delete doc.atoms[id];
+  }
+}
+
+/** Fuse moved atoms with the atoms they were dropped on. */
+export function mergeOverlaps(doc, moved) {
+  for (const id of moved) {
+    const a = doc.atoms[id];
+    if (!a) continue;
+    const t = atomNear(doc, a, doc.style.bondLength * 0.2, moved);
+    if (!t) continue;
+    if (t.el === 'C' && !t.label && (a.el !== 'C' || a.label))
+      for (const k of ['el', 'label', 'charge', 'h', 'show', 'radical', 'lone', 'isotope']) t[k] = a[k];
+    t.hl ||= a.hl;
+    for (const r of Object.values(doc.rings)) r.atoms = r.atoms.map(i => i === id ? t.id : i);
+    for (const b of Object.values(doc.bonds)) {
+      if (b.a !== id && b.b !== id) continue;
+      const o = b.a === id ? b.b : b.a, dup = findBond(doc, o, t.id);
+      if (o === t.id) delete doc.bonds[b.id];
+      else if (dup) {
+        dup.order = Math.max(dup.order, b.order);
+        delete doc.bonds[b.id];
+      }
+      else if (b.a === id) b.a = t.id; else b.b = t.id;
+    }
+    delete doc.atoms[id];
+  }
+}
+
+/** Apply a point map. `mirror` keeps stereochemistry by swapping wedges and hashes. */
+export function transform(doc, ids, fn, { scale = 1, mirror = false } = {}) {
+  for (const id of ids) {
+    const a = doc.atoms[id], o = doc.objects[id], b = doc.bonds[id];
+    if (a) Object.assign(a, fn(a));
+    if (o) {
+      if (o.type === 'text') {
+        const bx = objectBox(o, doc),
+          w = bx[2] - bx[0],
+          h = bx[3] - bx[1],
+          off = o.x - bx[0],
+          c = fn({ x: (bx[0] + bx[2]) / 2, y: (bx[1] + bx[3]) / 2 });
+        o.size *= scale;
+        o.x = c.x - w * scale / 2 + off * scale;
+        o.y = c.y - h * scale / 2;
+      } else if (o.kind === 'path') setPath(o, pathPoints(o).map(fn));
+      else if (o.type === 'arrow' || o.kind === 'line' || scale !== 1) {
+        const p = fn({ x: o.x1, y: o.y1 }), q = fn({ x: o.x2, y: o.y2 });
+        Object.assign(o, { x1: p.x, y1: p.y, x2: q.x, y2: q.y });
+        if (o.bend) o.bend *= scale * (mirror ? -1 : 1);
+      } else {
+        const m = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 }, c = fn(m);
+        o.x1 += c.x - m.x;
+        o.x2 += c.x - m.x;
+        o.y1 += c.y - m.y;
+        o.y2 += c.y - m.y;
+      }
+    }
+    if (mirror && b) {
+      b.type = { wedge: 'hash', hash: 'wedge' }[b.type] || b.type;
+      b.pos = { l: 'r', r: 'l' }[b.pos] || b.pos;
+    }
+  }
+}
+
+/** Copy part of a drawing into a new document. */
+export function extract(doc, ids) {
+  const d = { ...doc, atoms: {}, bonds: {}, objects: {}, rings: {} };
+  for (const id of ids) {
+    if (doc.atoms[id]) d.atoms[id] = doc.atoms[id];
+    if (doc.objects[id]) d.objects[id] = doc.objects[id];
+  }
+  for (const b of Object.values(doc.bonds)) if (d.atoms[b.a] && d.atoms[b.b]) d.bonds[b.id] = b;
+  for (const r of Object.values(doc.rings)) if (r.atoms.every(a => d.atoms[a])) d.rings[r.id] = r;
+  return JSON.parse(JSON.stringify(d));
+}
+
+/** Copy `sub` into `doc`, scaled then shifted. Returns the new ids. */
+export function insert(doc, sub, dx = 0, dy = 0, k = 1) {
+  const map = {}, ids = new Set();
+  for (const { x, y, ...rest } of Object.values(sub.atoms)) {
+    map[rest.id] = addAtom(doc, x * k + dx, y * k + dy, rest).id;
+    ids.add(map[rest.id]);
+  }
+  for (const b of Object.values(sub.bonds))
+    ids.add(addBond(doc, map[b.a], map[b.b], { order: b.order, type: b.type, pos: b.pos, color: b.color, hl: b.hl }).id);
+  for (const r of Object.values(sub.rings)) fillRing(doc, r.atoms.map(a => map[a]), r.color);
+  for (const o of Object.values(sub.objects)) {
+    const c = addObject(doc, o);
+    ids.add(c.id);
+    for (const p of ['x', 'x1', 'x2']) if (p in c) c[p] = c[p] * k + dx;
+    for (const p of ['y', 'y1', 'y2']) if (p in c) c[p] = c[p] * k + dy;
+  }
+  return ids;
+}
+
+/* ---------- arranging ---------- */
+/** Whole molecules and single objects touched by a selection. */
+export function unitsOf(doc, ids) {
+  return [
+    ...components(doc).filter(c => c.some(i => ids.has(i))).map(c => new Set(c)),
+    ...[...ids].filter(i => doc.objects[i]).map(i => new Set([i]))
+  ];
+}
+
+/** Line up or distribute molecules and objects. `how`: left, center, right, top, middle, bottom, distH, distV. */
+export function align(doc, ids, how) {
+  const us = unitsOf(doc, ids).map(u => ({ u, b: bounds(doc, u) }));
+  if (us.length < 2) return;
+  const all = bounds(doc, new Set(us.flatMap(x => [...x.u])));
+  const shift = (u, dx, dy) => transform(doc, u, p => ({ x: p.x + dx, y: p.y + dy }));
+  if (how === 'distH' || how === 'distV') {
+    const i = how === 'distH' ? 0 : 1;
+    us.sort((a, b) => a.b[i] - b.b[i]);
+    const gap = (all[i + 2] - all[i] - us.reduce((s, x) => s + x.b[i + 2] - x.b[i], 0)) / (us.length - 1);
+    let at = all[i];
+    for (const x of us) {
+      const d = at - x.b[i];
+      shift(x.u, i ? 0 : d, i ? d : 0);
+      at += x.b[i + 2] - x.b[i] + gap;
+    }
+    return;
+  }
+  for (const { u, b } of us) {
+    const d = {
+      left: [all[0] - b[0], 0], right: [all[2] - b[2], 0], center: [(all[0] + all[2] - b[0] - b[2]) / 2, 0],
+      top: [0, all[1] - b[1]], bottom: [0, all[3] - b[3]], middle: [0, (all[1] + all[3] - b[1] - b[3]) / 2],
+    }[how];
+    shift(u, ...d);
+  }
+}
+
+/** Average position of some points. */
+const centroid = P => ({ x: P.reduce((s, p) => s + p.x, 0) / P.length, y: P.reduce((s, p) => s + p.y, 0) / P.length });
+
+/** Regularise bond lengths and angles, starting from the current shape. */
+export function cleanUp(doc, ids) {
+  const adj = adjacency(doc), L = doc.style.bondLength;
+  for (const comp of components(doc, adj)) {
+    if (comp.length < 2 || (ids && !comp.some(i => ids.has(i)))) continue;
+    const P = comp.map(i => doc.atoms[i]), idx = new Map(comp.map((id, i) => [id, i])), c0 = centroid(P);
+    const cons = [], linked = new Set(), key = (i, j) => i < j ? i * 1e4 + j : j * 1e4 + i;
+    const link = (i, j, r, k) => {
+      if (linked.has(key(i, j))) return;
+      linked.add(key(i, j));
+      cons.push([i, j, r, k]);
+    };
+    for (const id of comp) for (const n of adj[id]) link(idx.get(id), idx.get(n.o.id), L, 0.5);
+    for (const id of comp) {
+      const a = doc.atoms[id], nb = [...adj[id]].sort((p, q) => ang(a, p.o) - ang(a, q.o)), k = nb.length;
+      if (k < 2) continue;
+      const pairs = k === 2 ? [[0, 1]] : nb.map((_, i) => [i, (i + 1) % k]);
+      const ring = pairs.map(([i, j]) => {
+        const p = shortestPath(adj, nb[i].o.id, nb[j].o.id, null, id);
+        return p && p.length < 8 ? 180 - 360 / (p.length + 1) : 0;
+      });
+      const linear = k === 2 && (nb.some(n => n.b.order === 3) || nb.every(n => n.b.order === 2));
+      const fixed = ring.reduce((s, r) => s + r, 0), open = ring.filter(r => !r).length;
+      pairs.forEach(([i, j], q) => {
+        const t = ring[q] || (k === 2 ? (linear ? 180 : 120) : Math.min(170, Math.max(40, (360 - fixed) / open)));
+        link(idx.get(nb[i].o.id), idx.get(nb[j].o.id), 2 * L * Math.sin(t * DEG / 2), 0.25);
+      });
+    }
+    for (let it = 0; it < 600; it++) {
+      if (it < 400 && P.length < 250) for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+        if (linked.has(key(i, j))) continue;
+        const dx = P[j].x - P[i].x, dy = P[j].y - P[i].y, d = Math.hypot(dx, dy) || 0.01, min = L * 1.6;
+        if (d >= min) continue;
+        const f = (min - d) / d * 0.06;
+        P[i].x -= dx * f;
+        P[i].y -= dy * f;
+        P[j].x += dx * f;
+        P[j].y += dy * f;
+      }
+      for (const [i, j, r, k] of cons) {
+        const dx = P[j].x - P[i].x, dy = P[j].y - P[i].y, d = Math.hypot(dx, dy) || 0.01, f = (d - r) / d * k;
+        P[i].x += dx * f;
+        P[i].y += dy * f;
+        P[j].x -= dx * f;
+        P[j].y -= dy * f;
+      }
+    }
+    let re = 0, im = 0; // turn so most bonds sit on 30° directions
+    for (const id of comp) for (const n of adj[id]) if (id < n.o.id) {
+      const t = ang(doc.atoms[id], n.o) * 12;
+      re += Math.cos(t);
+      im += Math.sin(t);
+    }
+    const c = centroid(P), r = -Math.atan2(im, re) / 12, cs = Math.cos(r), sn = Math.sin(r);
+    for (const a of P) {
+      const x = a.x - c.x, y = a.y - c.y;
+      a.x = c0.x + x * cs - y * sn;
+      a.y = c0.y + x * sn + y * cs;
+    }
+  }
+}
+
+/** Change drawing style; everything is rescaled to the new bond length. */
+export function applyStyle(doc, style, name) {
+  const k = style.bondLength / doc.style.bondLength, f = style.fontSize / doc.style.fontSize, w = style.lineWidth / doc.style.lineWidth;
+  const b = bounds(doc);
+  Object.assign(doc.style, style);
+  doc.preset = name;
+  if (!b) return;
+  const m = { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }, put = (p, x, y) => {
+    p[x] = m.x + (p[x] - m.x) * k;
+    p[y] = m.y + (p[y] - m.y) * k;
+  };
+  for (const a of Object.values(doc.atoms)) put(a, 'x', 'y');
+  for (const o of Object.values(doc.objects)) {
+    if (o.type === 'text') {
+      put(o, 'x', 'y');
+      o.size *= f;
+    } else {
+      put(o, 'x1', 'y1');
+      put(o, 'x2', 'y2');
+      o.w *= w;
+      if (o.bend) o.bend *= k;
+    }
+  }
+}
+
+/* ---------- bond types ---------- */
+/** What clicking a bond does: step through the orders, flip a wedge, or move the second line. */
+export function cycleBond(doc, b, look) {
+  if (look.type === 'plain') {
+    if (look.order === 1) setBond(b, { order: b.type !== 'plain' ? 1 : b.order % 3 + 1 });
+    else if (look.order === 2 && b.order === 2 && b.type === 'plain') {
+      const sides = ['c', 'l', 'r'];
+      b.pos = sides[(sides.indexOf(doubleSide(b, doc, adjacency(doc))) + 1) % 3];
+    } else setBond(b, { order: look.order });
+    return;
+  }
+  if (b.type === look.type && b.order === look.order) {
+    [b.a, b.b] = [b.b, b.a];
+    return;
+  }
+  // The narrow end of a stereo bond belongs at the more substituted atom.
+  const adj = adjacency(doc);
+  const flip = ['wedge', 'hash', 'hollow'].includes(look.type) && adj[b.b].length > adj[b.a].length;
+  setBond(b, { order: look.order, type: look.type }, flip ? b.b : b.a);
+}
+
+/** Give bonds a type. When all of them already have it, repeat the click action (flip, or move the second line). */
+export function setBonds(doc, ids, look) {
+  const bonds = ids.map(i => doc.bonds[i]);
+  const all = bonds.every(b => b.order === look.order && b.type === look.type);
+  for (const b of bonds) {
+    if (look.type === 'plain' && look.order !== 2) setBond(b, { order: look.order });
+    else if (all || b.order !== look.order || b.type !== look.type) cycleBond(doc, b, look);
+  }
+}
+
+/** Change an atom's charge; its hydrogens go back to automatic. */
+export function addCharge(atom, q) {
+  if (atom.label) return;
+  atom.charge = Math.max(-4, Math.min(8, atom.charge + q));
+  atom.h = null;
+}

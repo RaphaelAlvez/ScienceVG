@@ -1,0 +1,8 @@
+{
+  "name": "nBu",
+  "title": "n-butyl",
+  "category": "Alkyl",
+  "aliases": ["Bu",
+    "n-Bu"],
+  "smiles": "*CCCC"
+}

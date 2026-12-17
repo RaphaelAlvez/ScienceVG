@@ -1,0 +1,7 @@
+{
+  "name": "sBu",
+  "title": "sec-butyl",
+  "category": "Alkyl",
+  "aliases": ["s-Bu"],
+  "smiles": "*C(C)CC"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Ts",
+  "title": "tosyl (4-toluenesulfonyl)",
+  "category": "Sulfonyl",
+  "aliases": ["Tos"],
+  "smiles": "*S(=O)(=O)c1ccc(C)cc1"
+}

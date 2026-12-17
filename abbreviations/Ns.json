@@ -1,0 +1,6 @@
+{
+  "name": "Ns",
+  "title": "2-nosyl (2-nitrobenzenesulfonyl)",
+  "category": "Sulfonyl",
+  "smiles": "*S(=O)(=O)c1ccccc1[N+](=O)[O-]"
+}

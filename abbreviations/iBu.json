@@ -1,0 +1,7 @@
+{
+  "name": "iBu",
+  "title": "isobutyl",
+  "category": "Alkyl",
+  "aliases": ["i-Bu"],
+  "smiles": "*CC(C)C"
+}

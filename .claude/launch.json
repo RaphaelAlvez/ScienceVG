@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sciencevg",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "build.mjs",
+        "--serve"
+      ],
+      "port": 5178
+    }
+  ]
+}

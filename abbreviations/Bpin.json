@@ -1,0 +1,7 @@
+{
+  "name": "Bpin",
+  "title": "pinacol boronate",
+  "category": "Functional groups",
+  "aliases": ["BPin"],
+  "smiles": "*B1OC(C)(C)C(C)(C)O1"
+}

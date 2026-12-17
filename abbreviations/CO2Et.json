@@ -1,0 +1,7 @@
+{
+  "name": "CO2Et",
+  "title": "ethyl ester",
+  "category": "Functional groups",
+  "aliases": ["COOEt"],
+  "smiles": "*C(=O)OCC"
+}

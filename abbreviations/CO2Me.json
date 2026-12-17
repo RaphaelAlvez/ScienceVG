@@ -1,0 +1,7 @@
+{
+  "name": "CO2Me",
+  "title": "methyl ester",
+  "category": "Functional groups",
+  "aliases": ["COOMe"],
+  "smiles": "*C(=O)OC"
+}

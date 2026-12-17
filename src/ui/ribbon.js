@@ -1,0 +1,187 @@
+// The ribbon: which buttons are on which tab. What they do is in src/app/commands.js and tools/.
+import { PRESETS, PAGES, FONTS } from '../core/model.js';
+import { esc } from '../core/render.js';
+import { icon } from './icons.js';
+import { $, h, withKeys } from './dom.js';
+import { menu, colorMenu, periodicMenu, SOFT } from './menus.js';
+import { styleSample } from './thumbnails.js';
+import { showStyleDialog } from './style-dialog.js';
+import { showFileScreen } from './file-screen.js';
+
+const ELEMENT_CHIPS = ['C', 'N', 'O', 'S', 'P', 'H', 'F', 'Cl', 'Br', 'I', 'B', 'Si'];
+const GROUP_CHIPS = ['Me', 'Et', 'iPr', 'tBu', 'Ph', 'Bn', 'OMe', 'OH', 'CO2H', 'CO2Me', 'CN', 'NO2', 'CF3', 'Boc', 'Cbz', 'TMS', 'TBS', 'Ts', 'R', 'X'];
+const FONT_SIZES = [6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48];
+const ALIGNMENTS = [['Left', 'left'], ['Centre', 'center'], ['Right', 'right'], ['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom'], ['Distribute across', 'distH'], ['Distribute down', 'distV']];
+
+export function buildRibbon(app) {
+  const { editor, registry } = app;
+  let tab = 'Home', updaters = []; // functions that bring the visible buttons up to date
+
+  /* =================== building blocks =================== */
+  /** Run `update(el)` now and whenever the selection, tool or drawing changes. */
+  const live = (el, update) => { updaters.push(() => update(el)); return el; };
+  const group = (title, ...kids) => h('div', { className: 'group', role: 'group', ariaLabel: title }, h('div', { className: 'body' }, ...kids), h('h3', { textContent: title }));
+  const stack = (...kids) => h('div', { className: 'stack', style: '--rows:2' }, ...kids);
+  const row = (...kids) => h('div', { className: 'row' }, ...kids);
+
+  /** A button for a command. `look`: big, small (default) or bare (no text). */
+  function command(id, { look = 'small', label } = {}) {
+    const c = registry.action(id), text = label || c.name;
+    const el = h('button', { className: look === 'big' ? 'big' : 'small', title: withKeys(text, registry.keysFor(id)), ariaLabel: text, html: icon(c.icon) + (look === 'bare' ? '' : `<span>${esc(text)}</span>`), onclick: () => app.run(id) });
+    return live(el, () => {
+      if (c.active) el.setAttribute('aria-pressed', c.active(app));
+      if (c.enabled) el.disabled = !c.enabled(app);
+    });
+  }
+  /** A button that picks a drawing tool. */
+  function tool(id, look = 'small') {
+    const b = registry.buttons.get(id);
+    const el = h('button', { className: look, title: withKeys(b.name, registry.keysFor(id)), html: `${icon(b.icon)}<span>${esc(b.short || b.name)}</span>`, onclick: () => app.run(id) });
+    return live(el, () => el.setAttribute('aria-pressed', isCurrentTool(app, b)));
+  }
+  /** A button with its own action, for things that open a menu. */
+  const special = (label, ic, run, { look = 'small', active } = {}) => {
+    const el = h('button', { className: look === 'big' ? 'big' : 'small', title: label, ariaLabel: label, html: icon(ic) + (look === 'bare' ? '' : `<span>${esc(label)}</span>`), onclick: () => run(el) });
+    return active ? live(el, () => el.setAttribute('aria-pressed', !!active())) : el;
+  };
+  const chips = labels => stack(...labels.map(label => {
+    const el = h('button', { className: 'chip', textContent: label, title: `Place or apply ${label}`, onclick: () => app.run(`atom.label ${label}`, { button: true }) });
+    return live(el, () => el.setAttribute('aria-pressed', editor.tool.t === 'atom' && editor.tool.el === label));
+  }));
+  const dropdown = (label, options, get, set, width) => live(
+    h('select', { ariaLabel: label, title: label, style: `width:${width}px`, onchange: e => set(e.target.value) }, ...options.map(o => h('option', { value: o, textContent: o }))),
+    el => { el.value = get(); });
+  /** A button that shows the current colour and opens a colour menu. */
+  const colorButton = (label, commandId, kind, current, options) => {
+    const el = h('button', { className: 'big', title: label, html: `${icon(registry.action(commandId).icon)}<span>${label}</span><i class="swatch"></i>`, onclick: () => colorMenu(el, c => app.run(commandId, c), options) });
+    return live(el, () => {
+      el.querySelector('i').style.background = current();
+      el.setAttribute('aria-pressed', editor.tool.t === 'paint' && editor.tool.kind === kind);
+    });
+  };
+
+  /* =================== captions and page =================== */
+  const captionStyle = () => editor.selected('objects').find(o => o.type === 'text') || editor.text;
+  const pageName = () => {
+    const { w, h: tall } = editor.doc.page, near = (a, b) => Math.abs(a - b) < 1;
+    return Object.keys(PAGES).find(k => { const [a, b] = PAGES[k]; return (near(a, w) && near(b, tall)) || (near(b, w) && near(a, tall)); }) || 'Custom';
+  };
+  const setPage = (w, tall) => editor.change(doc => { doc.page = { w, h: tall }; });
+  const isWide = () => editor.doc.page.w > editor.doc.page.h;
+  function choosePage(name) {
+    if (!PAGES[name]) return;
+    const [a, b] = PAGES[name], wide = name.startsWith('Slide') ? a > b : isWide(); // slides have their own orientation
+    setPage(...(wide === a > b ? [a, b] : [b, a]));
+  }
+  const labelled = (text, control) => row(h('span', { textContent: text, style: 'width:62px' }), control);
+  const toggleClass = (id, name) => () => { $(id).classList.toggle(name); app.ui.refresh(); };
+  const lacksClass = (id, name) => () => !$(id).classList.contains(name);
+
+  /* =================== the tabs =================== */
+  const TABS = {
+    Home: () => [
+      group('Clipboard', command('edit.paste', { look: 'big' }), stack(command('edit.cut'), command('edit.copy'))),
+      group('Text', stack(
+        row(dropdown('Caption font', FONTS, () => captionStyle().font, v => setCaptionStyle(app, { font: v }), 124),
+          dropdown('Caption size', FONT_SIZES.map(String), () => String(Math.round(captionStyle().size)), v => setCaptionStyle(app, { size: +v }), 50)),
+        row(...[['Bold', 'bold'], ['Italic', 'italic'], ['Format as chemical formula', 'chem']].map(([label, key]) =>
+          special(label, key, () => setCaptionStyle(app, { [key]: !captionStyle()[key] }), { look: 'bare', active: () => captionStyle()[key] })),
+        ...['left', 'center', 'right'].map(a => special(`Align text ${a}`, a, () => setCaptionStyle(app, { align: a }), { look: 'bare', active: () => captionStyle().align === a }))))),
+      group('Colour',
+        colorButton('Colour', 'style.color', 'color', () => editor.color || '#000000'),
+        colorButton('Highlight', 'style.highlight', 'highlight', () => editor.brush.highlight, { none: 'No highlight', colors: SOFT }),
+        colorButton('Ring fill', 'style.ringFill', 'ring', () => editor.brush.ring, { none: 'No fill', colors: SOFT }),
+        stack(command('style.colorByElement'), command('style.outlineHighlights'))),
+      group('Structure', command('structure.clean', { look: 'big' }), command('structure.check', { look: 'big' }), command('structure.formula', { look: 'big' })),
+      group('Arrange',
+        stack(command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.flipHorizontal'), command('arrange.flipVertical'), command('arrange.front'), command('arrange.back')),
+        special('Align', 'align', el => menu(el, ALIGNMENTS.map(([label, how]) => [label, () => app.run(`arrange.align ${how}`)])), { look: 'big' })),
+      group('Select', stack(command('edit.selectAll'), command('edit.delete'))),
+    ],
+    Insert: () => [
+      group('Text', tool('text', 'big')),
+      group('Arrows', stack(...['forward', 'equilibrium', 'resonance', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
+      group('Shapes', stack(...['rect', 'round', 'ellipse', 'line'].map(k => tool('shape.' + k)))),
+      group('Brackets', ...['square', 'round', 'curly'].map(k => tool('bracket.' + k, 'big'))),
+    ],
+    Structure: () => [
+      group('Elements', chips(ELEMENT_CHIPS), special('All', 'periodic', el => periodicMenu(el, symbol => app.run(`atom.label ${symbol}`, { button: true })), { look: 'big' })),
+      group('Groups', chips(GROUP_CHIPS)),
+      group('Abbreviations', command('abbreviation.library', { look: 'big', label: 'Browse' }), stack(command('abbreviation.expand', { label: 'Expand' }), command('abbreviation.contract', { label: 'Shorten' }))),
+      group('Rings', stack(...['benzene', 'chair', '3', '4', '5', '6', '7', '8'].map(k => tool('ring.' + k)))),
+      group('Electrons', stack(tool('charge.plus'), tool('charge.minus'), tool('electrons.radical'), tool('electrons.lone'))),
+    ],
+    Design: () => [
+      group('Drawing style',
+        ...Object.keys(PRESETS).map(name => live(
+          h('button', { className: 'preset', title: `Apply the ${name} style`, html: `${styleSample(name)}<span>${name}</span>`, onclick: () => app.run(`style.preset ${name}`) }),
+          el => el.setAttribute('aria-pressed', editor.doc.preset === name))),
+        special('Customise', 'settings', () => showStyleDialog(app), { look: 'big' })),
+      group('Page', stack(
+        labelled('Size', dropdown('Page size', [...Object.keys(PAGES), 'Custom'], pageName, choosePage, 110)),
+        labelled('Orientation', dropdown('Orientation', ['Portrait', 'Landscape'], () => isWide() ? 'Landscape' : 'Portrait', v => {
+          const { w, h: tall } = editor.doc.page;
+          if ((v === 'Landscape') !== isWide()) setPage(tall, w);
+        }, 110)))),
+      group('Labels', command('style.endCarbons', { look: 'big' })),
+    ],
+    View: () => [
+      group('Zoom', ...['zoomIn', 'zoomOut', 'zoom100', 'fitWidth', 'fitPage'].map(id => command('view.' + id, { look: 'big' }))),
+      group('Show', stack(
+        special('Rulers', 'ruler', toggleClass('#stagewrap', 'noruler'), { active: lacksClass('#stagewrap', 'noruler') }),
+        command('view.grid'),
+        special('Properties pane', 'pane', toggleClass('#work', 'nopane'), { active: lacksClass('#work', 'nopane') }),
+        command('structure.check', { label: 'Structure check' }))),
+      group('Help', command('help.shortcuts', { look: 'big' })),
+    ],
+    Plugins: () => [
+      group('Manage', command('plugins.install', { look: 'big', label: 'Install' }), command('plugins.manage', { look: 'big', label: 'Manage' })),
+      // One group for every plugin that adds buttons.
+      ...app.plugins.list.filter(p => p.on && !p.error).map(p => {
+        const mine = map => [...map.values()].filter(x => x.source === p.id);
+        const buttons = [...mine(registry.commands).map(c => command(c.id, { look: 'big' })), ...mine(registry.buttons).map(b => tool(b.id, 'big'))];
+        return buttons.length ? group(p.name, ...buttons) : null;
+      }).filter(Boolean),
+    ],
+  };
+
+  /* =================== switching tabs =================== */
+  const refresh = () => updaters.forEach(update => update());
+  function show(name) {
+    tab = name;
+    updaters = [];
+    $('#ribbon').replaceChildren(...TABS[name]());
+    for (const b of document.querySelectorAll('#tabs [role=tab]')) {
+      b.setAttribute('aria-selected', b.textContent === name);
+      b.tabIndex = b.textContent === name ? 0 : -1;
+    }
+    refresh();
+  }
+  $('#tabs').append(
+    h('button', { className: 'file', textContent: 'File', onclick: () => showFileScreen(app) }),
+    ...Object.keys(TABS).map(name => h('button', { role: 'tab', textContent: name, onclick: () => show(name) })));
+  $('#tabs').addEventListener('keydown', e => { // arrow keys move between tabs
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], names = Object.keys(TABS);
+    if (!step || e.target.role !== 'tab') return;
+    show(names[(names.indexOf(tab) + step + names.length) % names.length]);
+    $('#tabs [aria-selected=true]').focus();
+    e.stopPropagation();
+  });
+  show(tab);
+  app.plugins.addEventListener('change', () => { if (tab === 'Plugins') show(tab); });
+  return { refresh };
+}
+
+/** Is this button's tool the one in use? */
+export function isCurrentTool({ editor, registry }, button) {
+  const wanted = registry.toolOf(button, editor), keys = Object.keys(wanted);
+  return keys.length === Object.keys(editor.tool).length && keys.every(k => wanted[k] === editor.tool[k]);
+}
+
+/** Change the style of the selected captions, and of the next ones. */
+export function setCaptionStyle({ editor, ui }, style) {
+  Object.assign(editor.text, style);
+  const ids = editor.selected('objects').filter(o => o.type === 'text').map(o => o.id);
+  if (ids.length) editor.change(doc => ids.forEach(id => Object.assign(doc.objects[id], style)));
+  ui.refresh();
+}

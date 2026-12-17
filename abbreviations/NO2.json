@@ -1,0 +1,6 @@
+{
+  "name": "NO2",
+  "title": "nitro",
+  "category": "Functional groups",
+  "smiles": "*[N+](=O)[O-]"
+}

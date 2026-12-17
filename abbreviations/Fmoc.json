@@ -1,0 +1,6 @@
+{
+  "name": "Fmoc",
+  "title": "9-fluorenylmethoxycarbonyl",
+  "category": "Protecting groups",
+  "smiles": "*C(=O)OCC1c2ccccc2-c2ccccc12"
+}

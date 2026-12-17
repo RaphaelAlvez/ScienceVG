@@ -1,0 +1,7 @@
+{
+  "name": "CO2H",
+  "title": "carboxylic acid",
+  "category": "Functional groups",
+  "aliases": ["COOH"],
+  "smiles": "*C(=O)O"
+}

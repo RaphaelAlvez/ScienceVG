@@ -1,0 +1,7 @@
+{
+  "name": "iPr",
+  "title": "isopropyl",
+  "category": "Alkyl",
+  "aliases": ["i-Pr"],
+  "smiles": "*C(C)C"
+}

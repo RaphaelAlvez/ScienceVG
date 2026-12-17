@@ -1,0 +1,7 @@
+{
+  "name": "TBS",
+  "title": "tert-butyldimethylsilyl",
+  "category": "Silyl",
+  "aliases": ["TBDMS"],
+  "smiles": "*[Si](C)(C)C(C)(C)C"
+}

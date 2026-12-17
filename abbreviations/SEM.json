@@ -1,0 +1,6 @@
+{
+  "name": "SEM",
+  "title": "2-(trimethylsilyl)ethoxymethyl",
+  "category": "Protecting groups",
+  "smiles": "*COCC[Si](C)(C)C"
+}

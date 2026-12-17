@@ -1,0 +1,173 @@
+// The pane on the right: settings of whatever is selected, then formula and mass.
+import { setAtomText, atomText, adjacency, setBond, ringsWithin, ringFill, analyse, problems } from '../core/model.js';
+import { hill, hillText } from '../core/chem.js';
+import { getAbbreviation } from '../core/abbreviations.js';
+import { $, h, field, selectField, numberField } from './dom.js';
+import { colorMenu, SOFT } from './menus.js';
+import { setCaptionStyle } from './ribbon.js';
+
+const BOND_KINDS = [
+  ['1 plain', 'Single'], ['2 plain', 'Double'], ['3 plain', 'Triple'], ['1 wedge', 'Wedge'], ['1 hash', 'Hashed wedge'], ['1 hollow', 'Hollow wedge'],
+  ['1 bold', 'Bold'], ['1 dash', 'Dashed'], ['1 wavy', 'Wavy'], ['1 dative', 'Dative'], ['2 dash', 'Double, one dashed'], ['2 bold', 'Double, one bold'], ['2 cross', 'Double, crossed'],
+];
+const OBJECT_NAMES = { text: 'Caption', arrow: 'Arrow', shape: 'Shape', bracket: 'Brackets' };
+
+const heading = text => h('h2', { textContent: text });
+const checkbox = (checked, set) => h('input', { type: 'checkbox', checked, onchange: e => set(e.target.checked) });
+const kindOf = b => `${b.order} ${b.type}`;
+const count = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+/** The value all items share, or null when they differ. */
+const shared = (items, get) => items.every(x => get(x) === get(items[0])) ? get(items[0]) : null;
+
+export function drawPane(app) {
+  const { editor } = app, atoms = editor.selected('atoms'), bonds = editor.selected('bonds'), objects = editor.selected('objects');
+  let top = [];
+  if (atoms.length === 1 && !bonds.length && !objects.length) top = atomFields(app, atoms[0]);
+  else if (bonds.length && !atoms.length && !objects.length) top = bondFields(app, bonds);
+  else if (objects.length === 1 && !atoms.length) top = objectFields(app, objects[0]);
+  else if (editor.sel.size) top = mixedFields(app, atoms, bonds, objects);
+  $('#pane').replaceChildren(...top, ...highlightFields(app), ...analysis(app));
+}
+
+/** A button that shows a colour and opens the colour menu. */
+function colorField(value, choose, options = {}) {
+  const el = h('button', {
+    className: 'colorbtn',
+    html: `<i style="background:${value || (options.none ? 'transparent' : '#000000')}"></i>${value || (options.none ? 'None' : 'Black')}`,
+    onclick: () => colorMenu(el, choose, options),
+  });
+  return el;
+}
+const inkField = (app, value) => field('Colour', colorField(value, c => app.run('style.color', c)));
+
+/* =================== one atom =================== */
+function atomFields(app, atom) {
+  const { editor } = app, set = (key, value) => editor.change(doc => { doc.atoms[atom.id][key] = value; });
+  const out = [heading('Atom'), field('Label', h('input', {
+    type: 'text', value: atomText(atom, adjacency(editor.doc)[atom.id]), placeholder: 'C',
+    onchange: e => editor.change(doc => setAtomText(doc, atom.id, e.target.value)),
+  }))];
+  if (atom.label) {
+    const known = getAbbreviation(atom.label);
+    if (known) out.push(h('p', { className: 'note-text', textContent: known.title }));
+    out.push(h('button', { className: 'btn', textContent: 'Expand', onclick: () => app.run('abbreviation.expand') }));
+  } else {
+    out.push(
+      field('Charge', numberField(atom.charge, v => editor.change(doc => { Object.assign(doc.atoms[atom.id], { charge: v, h: null }); }), { min: -4, max: 8 })),
+      field('Hydrogens', selectField([['auto', 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, n])], atom.h ?? 'auto', v => set('h', v === 'auto' ? null : +v))),
+      field('Isotope', numberField(atom.isotope || '', v => set('isotope', v), { max: 300 })));
+  }
+  out.push(
+    field('Radical', selectField([[0, 'None'], [1, 'One electron'], [2, 'Two electrons']], atom.radical, v => set('radical', +v))),
+    field('Lone pairs', numberField(atom.lone, v => set('lone', v), { max: 4 })),
+    inkField(app, atom.color));
+  return out;
+}
+
+/* =================== bonds =================== */
+/** A menu of bond types for one or more bonds. */
+function bondTypeField(editor, bonds) {
+  const now = shared(bonds, kindOf);
+  return selectField(now === null ? [['', 'Mixed'], ...BOND_KINDS] : BOND_KINDS, now ?? '', value => {
+    if (!value) return;
+    const [order, type] = value.split(' ');
+    editor.change(doc => bonds.forEach(b => setBond(doc.bonds[b.id], { order: +order, type })));
+  });
+}
+function bondFields(app, bonds) {
+  const { editor } = app, first = bonds[0], each = fn => editor.change(doc => bonds.forEach(b => fn(doc.bonds[b.id])));
+  const out = [heading(bonds.length > 1 ? `${bonds.length} bonds` : 'Bond'), field('Type', bondTypeField(editor, bonds))];
+  if (first.order === 2 && first.type !== 'cross') {
+    out.push(field('Second line', selectField([['', 'Automatic'], ['c', 'Centred'], ['l', 'Left'], ['r', 'Right']], first.pos || '', v => each(b => { b.pos = v || null; }))));
+  }
+  if (['wedge', 'hash', 'hollow', 'dative'].includes(first.type)) {
+    out.push(h('button', { className: 'btn', textContent: 'Reverse direction', onclick: () => each(b => { [b.a, b.b] = [b.b, b.a]; }) }));
+  }
+  out.push(inkField(app, first.color));
+  return out;
+}
+
+/* =================== one caption, arrow, shape or bracket =================== */
+function objectFields(app, o) {
+  const { editor, registry } = app, set = (key, value) => editor.change(doc => { doc.objects[o.id][key] = value; });
+  const isPicture = o.kind === 'image', isPath = o.kind === 'path';
+  /** The kinds a tool offers, as menu entries. */
+  const kinds = toolId => registry.tools.get(toolId).buttons.map(b => [b.options.kind, b.short || b.name]);
+  const out = [heading(isPicture ? 'Picture' : isPath ? 'Curve' : OBJECT_NAMES[o.type])];
+
+  if (o.type === 'text') {
+    out.push(
+      field('Size', numberField(+o.size.toFixed(1), v => setCaptionStyle(app, { size: v }), { min: 1, max: 400, step: 0.5 })),
+      field('Formula', checkbox(o.chem, v => setCaptionStyle(app, { chem: v }))),
+      h('button', { className: 'btn', textContent: 'Edit text', onclick: () => editor.editText(o.id) }),
+      h('p', { className: 'note-text', textContent: 'Type _{2} for a subscript or ^{2} for a superscript.' }));
+  }
+  if (o.type === 'arrow') {
+    out.push(field('Type', selectField(kinds('arrow'), o.kind, kind => editor.change(doc => {
+      const arrow = doc.objects[o.id], curved = kind === 'curved' || kind === 'fishhook';
+      arrow.kind = kind;
+      arrow.bend = curved ? arrow.bend || -Math.hypot(o.x2 - o.x1, o.y2 - o.y1) * 0.3 : 0;
+    }))));
+  }
+  if (o.type === 'shape' && !isPicture) {
+    if (!isPath) out.push(field('Type', selectField(kinds('shape'), o.kind, v => set('kind', v))));
+    if (isPath ? o.closed : o.kind !== 'line') out.push(field('Fill', colorField(o.fill, c => set('fill', c), { none: 'No fill' })));
+    out.push(field('Dashed', checkbox(o.dash, v => set('dash', v))));
+  }
+  if (o.type === 'bracket') {
+    const script = (label, key) => field(label, h('input', { type: 'text', value: o[key], onchange: e => set(key, e.target.value.slice(0, 40)) }));
+    out.push(field('Type', selectField(kinds('bracket'), o.kind, v => set('kind', v))), script('Subscript', 'sub'), script('Superscript', 'sup'));
+  }
+  if (o.type !== 'text' && !isPicture) out.push(field('Line width', numberField(+o.w.toFixed(2), v => set('w', v), { min: 0.1, max: 40, step: 0.1 })));
+  if (!isPicture) out.push(inkField(app, o.color));
+  return out;
+}
+
+/* =================== several things =================== */
+function mixedFields(app, atoms, bonds, objects) {
+  const { editor } = app, out = [heading('Selection')];
+  const allBonds = [...editor.picked()].map(id => editor.doc.bonds[id]).filter(Boolean); // also those between selected atoms
+  if (atoms.length) {
+    const label = shared(atoms, a => a.label || a.el);
+    out.push(field(count(atoms.length, 'atom'), h('input', {
+      type: 'text', value: label ?? '', placeholder: label === null ? 'Mixed' : '', title: 'Type an element or group to apply to every selected atom',
+      onchange(e) { if (e.target.value.trim()) editor.change(doc => atoms.forEach(a => setAtomText(doc, a.id, e.target.value))); },
+    })));
+  }
+  if (allBonds.length) out.push(field(count(allBonds.length, 'bond'), bondTypeField(editor, allBonds)));
+  out.push(inkField(app, (atoms[0] || bonds[0] || objects[0]).color));
+  return out;
+}
+function highlightFields(app) {
+  const { editor } = app, { doc } = editor;
+  const items = [...editor.picked()].map(id => doc.atoms[id] || doc.bonds[id]).filter(Boolean);
+  if (!items.length) return [];
+  const out = [field('Highlight', colorField(shared(items, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT }))];
+  const rings = ringsWithin(doc, editor.full());
+  if (rings.length) out.push(field('Ring fill', colorField(shared(rings, r => ringFill(doc, r)?.color ?? null), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT })));
+  return out;
+}
+
+/* =================== formula and mass =================== */
+function analysis({ editor }) {
+  const ids = editor.sel.size ? [...editor.full()] : null, result = analyse(editor.doc, ids);
+  const out = [heading(ids ? 'Analysis of selection' : 'Analysis')];
+  $('#sum').textContent = result.atoms ? `${hillText(result.f)}  ·  ${result.mw.toFixed(2)} g/mol` : '';
+  if (!result.atoms) return [...out, h('p', { className: 'note-text', textContent: ids ? 'No atoms are selected.' : 'Draw a structure to see its formula and mass.' })];
+
+  const { charge, exact } = result, size = Math.abs(charge);
+  const chargeMark = charge ? `<sup>${size > 1 ? size : ''}${charge > 0 ? '+' : '−'}</sup>` : '';
+  const rows = [
+    ['Formula', hill(result.f).map(([el, n]) => el + (n > 1 ? `<sub>${n}</sub>` : '')).join('<wbr>') + chargeMark],
+    ['Mol. weight', result.mw.toFixed(3)],
+    ['Exact mass', Number.isFinite(exact) ? exact.toFixed(4) : 'Not available'],
+  ];
+  if (size > 1 && Number.isFinite(exact)) rows.push(['m/z', (exact / size).toFixed(4)]);
+  rows.push(['Elements', result.percent.map(([el, p]) => `${el} ${p.toFixed(2)}%`).join('<br>')]);
+  out.push(h('dl', { className: 'dl', html: rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('') }));
+
+  if (result.unknown.length) out.push(h('p', { className: 'flag', textContent: `Not counted: ${[...new Set(result.unknown)].join(', ')}` }));
+  const bad = problems(editor.doc).length;
+  if (bad) out.push(h('p', { className: 'flag', textContent: bad === 1 ? '1 atom has too many bonds or a label ScienceVG can’t read.' : `${bad} atoms have too many bonds or labels ScienceVG can’t read.` }));
+  return out;
+}

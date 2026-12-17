@@ -1,2 +1,63 @@
 # ScienceVG
-An image editor based on SVG for chemistry and science images. This was completly vibe coded. 
+
+An image editor based on SVG for chemistry and science images. This was completely vibe coded.
+
+ScienceVG (ScVG for short) is a chemical structure editor whose files are ordinary SVG pictures. A saved drawing opens in Illustrator, Inkscape or any browser, and opens again in ScienceVG as editable chemistry.
+
+It is built to be extended. Tools, file formats, abbreviations and shortcuts each live in their own folder or file, and plugins can be installed while the program is running.
+
+## What it does
+
+- Draws bonds, rings, chains, charges, lone pairs, arrows, shapes, brackets and captions.
+- Colours atoms, highlights atoms and bonds, and fills rings.
+- Works out formula, molecular weight, exact mass and composition, and marks atoms with too many bonds.
+- Expands labels such as Boc, Cbz or TMS into structures, and shortens structures back into labels.
+- Opens ChemDraw `.cdxml` and `.cdx` files, and exports `.cdxml`.
+- Exports PNG at print resolution.
+
+## Running it
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```
+npm install
+npm run build
+```
+
+This makes `ScienceVG.html`, a single file that opens with a double-click and needs no internet connection.
+
+While developing, `npm run dev` serves the program at http://localhost:5178 and rebuilds it every time you reload the page. `npm test` runs the checks.
+
+## Extending it
+
+| I want to add | Look in |
+| --- | --- |
+| a plugin | [`plugins/`](plugins/README.md) |
+| a drawing tool | [`tools/`](tools/README.md) |
+| a file format | [`importers/`](importers/README.md) |
+| an abbreviation | [`abbreviations/`](abbreviations/README.md) |
+| a keyboard shortcut | [`shortcuts.js`](shortcuts.js) |
+
+The build finds new files in these folders by itself. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the rest of the code is organised.
+
+## The file format
+
+A drawing is an SVG file. Every molecule, atom and bond is its own element with a fixed `id`, so it can be animated with CSS or JavaScript:
+
+```css
+#b12 { animation: fade 1s infinite alternate; }
+```
+
+The editable drawing is stored as JSON inside `<metadata>`, under the namespace `urn:sciencevg:document:1`. Programs that do not know ScienceVG ignore it. Changes made to the picture in another program are not read back, because ScienceVG always redraws from the JSON.
+
+## Limits
+
+- Chemistry from other programs is read from ChemDraw files only. MOL, SDF and RXN files are not supported yet.
+- Orbitals, tables and spectra in ChemDraw files are left out. The program lists what it left out when you open a file.
+- An abbreviation has one attachment point, and fragments with stereochemistry cannot be shortened.
+
+## Licence
+
+ScienceVG is in the public domain under [CC0 1.0](LICENSE). You can use, change, share and sell it for any purpose, without asking and without giving credit.
+
+ChemDraw is a trademark of Revvity. ScienceVG is an independent project and is not connected to or endorsed by Revvity.

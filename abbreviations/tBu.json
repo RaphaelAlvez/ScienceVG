@@ -1,0 +1,7 @@
+{
+  "name": "tBu",
+  "title": "tert-butyl",
+  "category": "Alkyl",
+  "aliases": ["t-Bu"],
+  "smiles": "*C(C)(C)C"
+}

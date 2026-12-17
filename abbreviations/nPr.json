@@ -1,0 +1,8 @@
+{
+  "name": "nPr",
+  "title": "n-propyl",
+  "category": "Alkyl",
+  "aliases": ["Pr",
+    "n-Pr"],
+  "smiles": "*CCC"
+}

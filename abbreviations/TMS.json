@@ -1,0 +1,6 @@
+{
+  "name": "TMS",
+  "title": "trimethylsilyl",
+  "category": "Silyl",
+  "smiles": "*[Si](C)(C)C"
+}

@@ -1,0 +1,12 @@
+node_modules/
+src/generated/
+.DS_Store
+Thumbs.db
+
+# Personal editor and assistant settings
+.claude/settings.local.json
+
+# Built by `npm run build`. Attach it to a GitHub release instead of committing it.
+ScienceVG.html
+# The same file under the project's old name
+Valence.html
