@@ -19,6 +19,7 @@ import { buildBars } from './bars.js';
 import { buildRulers } from './rulers.js';
 import { drawPane } from './properties.js';
 import { listenToKeys } from './keyboard.js';
+import { listenToRightClicks } from './context-menu.js';
 
 /** The program as a whole. Commands and plugins receive this object. */
 const app = { version: '0.2.0', core, registry: new Registry() };
@@ -58,6 +59,7 @@ for (const event of ['change', 'select', 'tool', 'view']) app.editor.addEventLis
 app.registry.addEventListener('change', () => { parts.forEach(part => part.rebuild?.()); refresh(); });
 
 listenToKeys(app);
+listenToRightClicks(app);
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', async e => {
   e.preventDefault();

@@ -11,16 +11,16 @@ function paint(g, hit, toggle) {
     fillRing(doc, hit.atoms, again ? null : color);
     return;
   }
-  const thing = doc.atoms[hit.id] || doc.bonds[hit.id] || (kind === 'color' ? doc.objects[hit.id] : null);
+  const thing = doc.atoms[hit.id] || doc.bonds[hit.id] || doc.objects[hit.id];
   const field = kind === 'color' ? 'color' : 'hl';
   if (thing) thing[field] = toggle && thing[field] === color ? null : color;
 }
 
 export default {
   id: 'paint',
-  hint: ({ kind }) => kind === 'ring' ? 'Click inside a ring to fill it · Click again to remove' : 'Click or drag over atoms and bonds to colour them · Click again to remove',
+  hint: ({ kind }) => kind === 'ring' ? 'Click inside a ring to fill it · Click again to remove' : 'Click or drag over anything to colour it · Click again to remove',
   buttons: [
-    { id: 'paint.highlight', name: 'Highlight atoms and bonds', icon: 'highlight', options: { kind: 'highlight' } },
+    { id: 'paint.highlight', name: 'Highlight', icon: 'highlight', options: { kind: 'highlight' } },
     { id: 'paint.ring', name: 'Fill rings', icon: 'fill', options: { kind: 'ring' } },
   ],
   // The palette buttons paint with the last colour that was used.

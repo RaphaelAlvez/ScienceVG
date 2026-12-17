@@ -29,8 +29,10 @@ All handlers are optional. Each one receives a gesture `g`; see [`src/app/gestur
 
 Other fields: `cursor` (a CSS cursor), `keepsSelection` (picking the tool leaves the selection alone), `deletes` (hover in red).
 
+`iconOf(options)` is optional too. It draws the icon for settings that have no button of their own.
+
 Undo works by itself: everything a gesture changed becomes one step.
 
 `icon` is the name of an icon in [`src/ui/icons.js`](../src/ui/icons.js), or your own SVG markup drawn on a 24 × 24 grid.
 
-A new button appears on the Plugins tab only if it comes from a plugin. For a built-in tool, also add its id to [`src/ui/palette.js`](../src/ui/palette.js) or [`src/ui/ribbon.js`](../src/ui/ribbon.js).
+A new button appears on the Plugins tab only if it comes from a plugin. For a built-in tool, also add its id to [`src/ui/palette.js`](../src/ui/palette.js), on its own or in one of the groups that open with a right-click, or to [`src/ui/ribbon.js`](../src/ui/ribbon.js).

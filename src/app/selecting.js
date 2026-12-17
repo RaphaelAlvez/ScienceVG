@@ -1,20 +1,26 @@
 // Shared by the select and lasso tools: picking, moving, resizing and rotating.
 import { extract, insert, transform, mergeOverlaps, DEG } from '../core/edit.js';
+import { bendTo, slideEnd, moveEnd } from '../core/arrow.js';
 import { middle, rotation } from './geometry.js';
 import { idsInside } from './hit-testing.js';
 
 const HANDLE_REACH = 9; // pixels
 
+/** Take hold of a handle of the selection, if the press is on one. */
+export function grabHandle(g) {
+  const { editor, start } = g;
+  const handle = editor.sel.size && editor.handles().find(([, x, y]) => Math.hypot(x - start.x, y - start.y) * editor.k < HANDLE_REACH);
+  if (!handle) return false;
+  g.handle = handle[0];
+  g.ids = editor.full();
+  g.box = editor.selBox();
+  return true;
+}
+
 /** Button down: grab a handle, grab what is under the pointer, or start a marquee. */
 export function pressSelection(g, { lasso = false } = {}) {
   const { editor, start, hit, event } = g;
-  const handle = editor.sel.size && editor.handles().find(([, x, y]) => Math.hypot(x - start.x, y - start.y) * editor.k < HANDLE_REACH);
-  if (handle) {
-    g.handle = handle[0];
-    g.ids = editor.full();
-    g.box = editor.selBox();
-    return;
-  }
+  if (grabHandle(g)) return;
   if (hit) {
     const already = editor.picked().has(hit.id);
     if (event.shiftKey) { // Shift adds to or removes from the selection
@@ -57,7 +63,7 @@ function moveSelection(g) {
 
 function dragHandle(g) {
   const { editor, now: p } = g, line = editor.lineSel();
-  if (line) return dragLineEnd(g, line.id);
+  if (line && g.handle !== 'rot') return dragArrow(g, line.id);
   const [x0, y0, x1, y1] = g.box, centre = middle(g.box);
   if (g.handle === 'rot') {
     const angle = g.snap(Math.atan2(p.y - centre.y, p.x - centre.x) + Math.PI / 2);
@@ -78,25 +84,15 @@ function dragHandle(g) {
   g.preview(doc => transform(doc, g.ids, q => ({ x: fixed.x + (q.x - fixed.x) * scale, y: fixed.y + (q.y - fixed.y) * scale }), { scale }));
 }
 
-/** Drag an end of an arrow or line, or the bend of a curved arrow. */
-function dragLineEnd(g, id) {
-  const p = g.now;
+/** Drag an end of an arrow along its line or circle, or its middle to bend it. Alt moves freely. */
+function dragArrow(g, id) {
+  const { handle, now, event } = g;
+  g.slide ||= {}; // how far round the circle the pointer has gone
   g.preview(doc => {
-    const o = doc.objects[id];
-    if (g.handle === 'bend') {
-      const length = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) || 1;
-      o.bend = ((p.x - (o.x1 + o.x2) / 2) * -(o.y2 - o.y1) + (p.y - (o.y1 + o.y2) / 2) * (o.x2 - o.x1)) / length;
-      return;
-    }
-    const [fixed, moving] = g.handle === 'p1' ? [2, 1] : [1, 2];
-    const from = { x: o['x' + fixed], y: o['y' + fixed] };
-    let to = p;
-    if (o.kind !== 'curved' && o.kind !== 'fishhook') {
-      const length = Math.hypot(p.x - from.x, p.y - from.y), angle = g.snap(g.angleFrom(from));
-      to = { x: from.x + length * Math.cos(angle), y: from.y + length * Math.sin(angle) };
-    }
-    o['x' + moving] = to.x;
-    o['y' + moving] = to.y;
+    const arrow = doc.objects[id];
+    if (handle !== 'bend' && event.altKey) { g.note = ''; return moveEnd(arrow, handle, now); }
+    const arc = handle === 'bend' ? bendTo(arrow, now, event.altKey) : slideEnd(arrow, handle, now, g.slide);
+    g.note = arc || handle === 'bend' ? Math.round(arc / DEG) + '°' : '';
   });
 }
 

@@ -100,8 +100,8 @@ export function buildRibbon(app) {
     ],
     Insert: () => [
       group('Text', tool('text', 'big')),
-      group('Arrows', stack(...['forward', 'equilibrium', 'resonance', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
-      group('Shapes', stack(...['rect', 'round', 'ellipse', 'line'].map(k => tool('shape.' + k)))),
+      group('Arrows', stack(...['forward', 'open', 'resonance', 'equilibrium', 'reversible', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
+      group('Shapes', stack(...['shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'].map(k => tool(k)))),
       group('Brackets', ...['square', 'round', 'curly'].map(k => tool('bracket.' + k, 'big'))),
     ],
     Structure: () => [
@@ -109,7 +109,7 @@ export function buildRibbon(app) {
       group('Groups', chips(GROUP_CHIPS)),
       group('Abbreviations', command('abbreviation.library', { look: 'big', label: 'Browse' }), stack(command('abbreviation.expand', { label: 'Expand' }), command('abbreviation.contract', { label: 'Shorten' }))),
       group('Rings', stack(...['benzene', 'chair', '3', '4', '5', '6', '7', '8'].map(k => tool('ring.' + k)))),
-      group('Electrons', stack(tool('charge.plus'), tool('charge.minus'), tool('electrons.radical'), tool('electrons.lone'))),
+      group('Electrons', stack(...['plus', 'minus', 'circledPlus', 'circledMinus'].map(k => tool('charge.' + k)), tool('electrons.radical'), tool('electrons.lone'))),
     ],
     Design: () => [
       group('Drawing style',

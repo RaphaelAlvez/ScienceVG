@@ -1,9 +1,10 @@
 // ScienceVG document -> CDXML, ChemDraw's text format.
 import { ELEMENTS, parseLabel, orientUnits } from '../../src/core/chem.js';
 import { adjacency, hCount, components, FONTS } from '../../src/core/model.js';
-import { layoutLabel, layoutText, textRuns, textWidth, markSpots, atomColor, esc } from '../../src/core/render.js';
+import { layoutLabel, layoutText, textRuns, textWidth, markSpots, atomColor, chargeOf, esc } from '../../src/core/render.js';
 import { imageData, fromBase64 } from '../../src/core/images.js';
 import { pathPoints } from '../../src/core/path.js';
+import { arrowCurve } from '../../src/core/arrow.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -65,12 +66,12 @@ export function toCDXML(doc, title = 'Drawing') {
 
   /** An atom with its label and its charge, radical and lone pair marks. */
   function atom(a) {
-    const nb = adj[a.id], l = layoutLabel(doc, a, nb), c = atomColor(doc, a), fs = S.fontSize, base = a.y + fs * 0.39;
+    const nb = adj[a.id], l = layoutLabel(doc, a, nb), c = atomColor(doc, a), fs = S.fontSize, base = a.y + fs * 0.39, round = a.circled;
     let t = '', extra = '';
     if (l) {
       const p = a.label ? parseLabel(a.label) : null,
         h = a.label ? 0 : hCount(a, nb),
-        q = a.label ? p.charge : a.charge,
+        q = round ? 0 : a.label ? p.charge : a.charge,
         units = p && orientUnits(p.units);
       const s = (k, face = 96) => run(k, face, fs, S.font, c), sign = q ? (Math.abs(q) > 1 ? Math.abs(q) : '') + (q > 0 ? '+' : '-') : '';
       const first = p ? units[0].inner ? '(' : units[0].text : a.el, left = l.side === 'left';
@@ -96,7 +97,7 @@ export function toCDXML(doc, title = 'Drawing') {
           BoundingBox: P(m.x, m.y, m.x + (pair ? fs * 0.75 * Math.cos(m.angle) : fs * 0.75), m.y + (pair ? fs * 0.75 * Math.sin(m.angle) : 0)),
           color: col(c),
           GraphicType: 'Symbol',
-          SymbolType: dot ? 'Electron' : pair ? 'LonePair' : a.charge > 0 ? 'Plus' : 'Minus'
+          SymbolType: dot ? 'Electron' : pair ? 'LonePair' : (round ? 'Circle' : '') + (chargeOf(a) > 0 ? 'Plus' : 'Minus')
         },
         pair ? tag('represent', { object: id(a.id) }) : tag('represent', { attribute: dot ? 'Radical' : 'Charge', object: id(a.id) })
       );
@@ -105,7 +106,7 @@ export function toCDXML(doc, title = 'Drawing') {
       id: id(a.id), p: P(a.x, a.y), Z: z++, color: col(c), highlightColor: col(a.hl), NodeType: a.label ? 'Unspecified' : undefined,
       Element: a.label || a.el === 'C' ? undefined : ELEMENTS[a.el].z, NumHydrogens: a.label || (a.el === 'C' && a.h === null && !l)
         ? undefined
-        : hCount(a, nb), Charge: (a.label ? 0 : a.charge) || undefined, Isotope: a.isotope || undefined,
+        : hCount(a, nb), Charge: (a.label && !round ? 0 : chargeOf(a)) || undefined, Isotope: a.isotope || undefined,
         Radical: [undefined, 'Doublet', 'Triplet'][a.radical]
     }, t) + extra;
   }
@@ -164,38 +165,20 @@ export function toCDXML(doc, title = 'Drawing') {
       return one(P(x1, y2, x1, y1)) + one(P(x2, y1, x2, y2)) + lab(o.sub, y2) + lab(o.sup, y1);
     }
     if (o.type === 'arrow') {
-      const full = { ArrowheadHead: 'Full' };
-      switch (o.kind) {
-        case 'resonance': return shaft(a, b, o.w, c, { ...full, ArrowheadTail: 'Full' });
-        case 'equilibrium': return shaft(a, b, o.w, c, { ArrowheadHead: 'HalfLeft', ArrowheadTail: 'HalfLeft', ArrowShaftSpacing: 300 });
-        case 'retro': return shaft(a, b, o.w, c, {
-          ...full, ArrowheadType: 'Angle', HeadSize: 600, ArrowheadCenterSize: 600, ArrowheadWidth: 150, ArrowShaftSpacing: 600
+      const HEAD = { full: 'Full', open: 'Full', left: 'HalfLeft', right: 'HalfRight' }, curve = arrowCurve(o);
+      const at = { ArrowheadHead: HEAD[o.head], ArrowheadTail: HEAD[o.tail], LineType: o.dash ? 'Dashed' : undefined, NoGo: o.cross ? 'Cross' : undefined };
+      if (o.shaft === 'equilibrium') at.ArrowShaftSpacing = 300;
+      if (o.shaft === 'double') Object.assign(at, { ArrowheadType: 'Angle', HeadSize: 600, ArrowheadCenterSize: 600, ArrowheadWidth: 150, ArrowShaftSpacing: 600 });
+      else if (o.head === 'open' || o.tail === 'open') at.ArrowheadType = 'Angle';
+      if (curve.sweep) {
+        const { centre: C, radius } = curve;
+        Object.assign(at, {
+          AngularSize: f2(curve.sign * curve.sweep * 180 / Math.PI), Center3D: P(C.x, C.y, 0),
+          MajorAxisEnd3D: P(C.x + radius, C.y, 0), MinorAxisEnd3D: P(C.x, C.y + radius, 0)
         });
-        case 'failed': return shaft(a, b, o.w, c, { ...full, NoGo: 'Cross' });
-        case 'dashed': return shaft(a, b, o.w, c, { ...full, LineType: 'Dashed' });
-        case 'curved': case 'fishhook': {
-          const head = o.kind === 'curved' ? 'Full' : o.bend > 0 ? 'HalfRight' : 'HalfLeft';
-          if (Math.abs(o.bend) < 0.1) return shaft(a, b, o.w, c, { ArrowheadHead: head });
-          const L = dist(a, b) || 1,
-            h = L / 2,
-            s = Math.abs(o.bend),
-            R = (h * h + s * s) / (2 * s),
-            sg = Math.sign(o.bend),
-            nx = -(b.y - a.y) / L,
-            ny = (b.x - a.x) / L,
-            C = { x: (a.x + b.x) / 2 - nx * sg * (R - s), y: (a.y + b.y) / 2 - ny * sg * (R - s) };
-          return shaft(a, b, o.w, c, {
-            ArrowheadHead: head,
-            AngularSize: f2(sg * 4 * Math.atan(s / h) * 180 / Math.PI),
-            Center3D: P(C.x, C.y, 0),
-            MajorAxisEnd3D: P(C.x + R, C.y, 0),
-            MinorAxisEnd3D: P(C.x, C.y + R, 0)
-          });
-        }
-        default: return shaft(a, b, o.w, c, full);
       }
+      return shaft(a, b, o.w, c, at);
     }
-    if (o.kind === 'line') return shaft(a, b, o.w, c, o.dash ? { LineType: 'Dashed' } : {});
     if (o.kind === 'image') {
       const d = imageData(o.img);
       return d

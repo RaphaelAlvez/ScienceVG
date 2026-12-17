@@ -5,20 +5,22 @@
 //   style: { bondLength, lineWidth, boldWidth, bondSpacing, hashSpacing, margin, font, fontSize,
 //            showTerminalC, colorByElement, highlightStyle },
 //   page: { w, h },
-//   atoms:   { a1: { id, x, y, el, label, charge, radical, lone, isotope, h, show, color, hl, smiles } },
+//   atoms:   { a1: { id, x, y, el, label, charge, circled, radical, lone, isotope, h, show, color, hl, smiles } },
 //   bonds:   { b2: { id, a, b, order, type, pos, color, hl } },
-//   objects: { o3: { id, type: 'text' | 'arrow' | 'shape' | 'bracket', color, ... } },
+//   objects: { o3: { id, type: 'text' | 'arrow' | 'shape' | 'bracket', color, hl, back, ... } },
 //   rings:   { r4: { id, atoms, color } },                    filled rings
 // }
 //
 // Lengths are in points (1/72 inch); x points right and y points down. Colours are '#rrggbb', or null for the default.
 // Atoms:  el is the element, or '*' when the atom carries a group label such as CO2Me, which is then in `label`.
 //         h is the number of hydrogens, or null for automatic. show writes out the C of a carbon. hl is the highlight.
-//         smiles is the structure of a label that is not a standard abbreviation.
+//         circled draws the charge in a circle. smiles is the structure of a label that is not a standard abbreviation.
 // Bonds:  a and b are atom ids; wedges start at a. type is one of BOND_TYPES. pos places the second line: 'c', 'l', 'r'
 //         or null for automatic.
+// Objects: back draws them behind the molecules. The settings of arrows are explained in arrow.js.
 import { implicitH, overValent, parseLabel, masses, add, monoMass, readAtomText } from './chem.js';
 import { parseSmiles, smilesFormula } from './smiles.js';
+import { completeArrow, SHAFTS, HEADS } from './arrow.js';
 
 /** Drawing styles. Lengths are in points; bondSpacing is a percentage of the bond length. */
 export const PRESETS = {
@@ -43,7 +45,7 @@ export const newDoc = (preset = 'ACS Document 1996', page = 'A4') => ({
 export function addAtom(doc, x, y, props = {}) {
   const id = 'a' + doc.next++;
   return doc.atoms[id] = {
-    x, y, el: 'C', label: null, charge: 0, radical: 0, lone: 0, isotope: 0, h: null, show: false, color: null, hl: null, smiles: null,
+    x, y, el: 'C', label: null, charge: 0, circled: false, radical: 0, lone: 0, isotope: 0, h: null, show: false, color: null, hl: null, smiles: null,
     ...props, id
   };
 }
@@ -69,10 +71,12 @@ export function setBond(b, props, from) {
   }
 }
 
-/** Add a caption, arrow, shape or bracket and return it. */
+/** Add a caption, arrow, shape or bracket and return it. Missing arrow settings are filled in. */
 export function addObject(doc, o) {
+  if (o.type === 'shape' && o.kind === 'line') o = { ...o, type: 'arrow', head: 'none' }; // a line is an arrow without heads
+  if (o.type === 'arrow') o = completeArrow(o);
   const id = 'o' + doc.next++;
-  return doc.objects[id] = { color: null, ...o, id };
+  return doc.objects[id] = { color: null, hl: null, ...o, id };
 }
 
 export const findBond = (doc, a, b) => Object.values(doc.bonds).find(k => (k.a === a && k.b === b) || (k.a === b && k.b === a));
@@ -286,7 +290,7 @@ export function normalize(raw) {
   for (const [k, a] of Object.entries(raw.atoms)) {
     const el = a.label ? '*' : implicitElement(a.el);
     map[k] = addAtom(d, num(a.x), num(a.y), {
-      el, label: a.label ? str(a.label) : null, charge: Math.round(num(a.charge)),
+      el, label: a.label ? str(a.label) : null, charge: Math.round(num(a.charge)), circled: !!a.circled,
       radical: Math.min(2, Math.max(0, Math.round(num(a.radical)))), lone: Math.min(4, Math.max(0, Math.round(num(a.lone)))),
       isotope: Math.max(0, Math.round(num(a.isotope))), h: a.h === null || a.h === undefined
         ? null
@@ -305,7 +309,7 @@ export function normalize(raw) {
   }
   pruneRings(d);
   for (const o of Object.values(raw.objects || {})) {
-    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket'], null), color: col(o.color) };
+    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket'], null), color: col(o.color), hl: col(o.hl), back: !!o.back };
     if (!c.type) continue;
     if (c.type === 'text')
       Object.assign(c, {
@@ -313,9 +317,15 @@ export function normalize(raw) {
         bold: !!o.bold, italic: !!o.italic, chem: !!o.chem, align: pick(o.align, ['left', 'center', 'right'], 'left')
       });
     else Object.assign(c, { x1: num(o.x1), y1: num(o.y1), x2: num(o.x2), y2: num(o.y2), w: Math.max(0.1, num(o.w, 0.6)), dash: !!o.dash });
-    if (c.type === 'arrow') Object.assign(c, { kind: pick(o.kind, ARROWS, 'forward'), bend: num(o.bend) });
+    if (c.type === 'arrow') {
+      const arrow = completeArrow(o); // turns the arrow kinds of older files into settings
+      Object.assign(c, {
+        shaft: pick(arrow.shaft, SHAFTS, 'single'), head: pick(arrow.head, HEADS, 'full'), tail: pick(arrow.tail, HEADS, 'none'),
+        dash: !!arrow.dash, cross: !!arrow.cross, bend: num(arrow.bend)
+      });
+    }
     if (c.type === 'shape')
-      Object.assign(c, { kind: pick(o.kind, ['rect', 'round', 'ellipse', 'line', 'path', 'image'], 'rect'), fill: col(o.fill), back: !!o.back });
+      Object.assign(c, { kind: pick(o.kind, ['rect', 'round', 'ellipse', 'line', 'path', 'image'], 'rect'), fill: col(o.fill) });
     if (c.kind === 'path') {
       if (!Array.isArray(o.pts) || o.pts.length < 8 || o.pts.length > 20000 || o.pts.length % 6 !== 2) continue;
       Object.assign(c, { pts: o.pts.map(v => num(v)), closed: !!o.closed, head: pick(o.head, [1, 2], 0), tail: pick(o.tail, [1, 2], 0) });
@@ -342,7 +352,6 @@ function validSmiles(s) {
 /** A known element symbol; anything else becomes carbon. */
 const implicitElement = el => readAtomText(String(el || 'C')).el.replace('*', 'C');
 export const BOND_TYPES = ['plain', 'wedge', 'hash', 'hollow', 'bold', 'dash', 'wavy', 'dative', 'cross'];
-export const ARROWS = ['forward', 'resonance', 'equilibrium', 'retro', 'dashed', 'failed', 'curved', 'fishhook'];
 
 /** Atoms the structure check should flag: too many bonds, or a label it cannot read. */
 export function problems(doc) {

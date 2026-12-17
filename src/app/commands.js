@@ -133,8 +133,8 @@ export const commands = [
   { id: 'arrange.rotateRight', name: 'Rotate right', icon: 'rotr', run: app => app.editor.turn(90) },
   { id: 'arrange.flipHorizontal', name: 'Flip horizontal', icon: 'fliph', run: app => app.editor.flip('h') },
   { id: 'arrange.flipVertical', name: 'Flip vertical', icon: 'flipv', run: app => app.editor.flip('v') },
-  { id: 'arrange.front', name: 'Bring forward', icon: 'front', run: app => order(app, true) },
-  { id: 'arrange.back', name: 'Send backward', icon: 'back', run: app => order(app, false) },
+  { id: 'arrange.front', name: 'Bring to front', icon: 'front', run: app => order(app, true) },
+  { id: 'arrange.back', name: 'Send to back', icon: 'back', run: app => order(app, false) },
   {
     // value: left, center, right, top, middle, bottom, distH or distV
     id: 'arrange.align', name: 'Align', icon: 'align',
@@ -170,7 +170,7 @@ export const commands = [
       if (color) editor.brush.highlight = color;
       if (!editor.sel.size) return editor.setTool({ t: 'paint', kind: 'highlight', color });
       const ids = editor.picked();
-      editor.change(doc => { for (const id of ids) { const x = doc.atoms[id] || doc.bonds[id]; if (x) x.hl = color; } });
+      editor.change(doc => { for (const id of ids) { const x = doc.atoms[id] || doc.bonds[id] || doc.objects[id]; if (x) x.hl = color; } });
     },
   },
   {
@@ -201,15 +201,10 @@ function copy(app, cut) {
   if (!app.editor.sel.size || app.files.editing()) return false;
   app.files.copy(cut);
 }
-/** Draw objects after (in front of) or before (behind) the others. */
+/** Draw the selection in front of everything else, or behind it. */
 function order(app, front) {
-  const { editor } = app, ids = editor.selected('objects').map(o => o.id);
-  if (!ids.length) return app.ui.toast('Select a shape, arrow or caption first.');
-  editor.change(doc => {
-    for (const id of ids) {
-      const { [id]: o, ...others } = doc.objects;
-      o.back = !front;
-      doc.objects = front ? { ...others, [id]: o } : { [id]: o, ...others };
-    }
-  });
+  const { editor } = app;
+  if (!editor.sel.size) return app.ui.toast('Select something first.');
+  const ids = editor.full();
+  editor.change(doc => edit.stack(doc, ids, front));
 }

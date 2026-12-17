@@ -50,7 +50,8 @@ select:hover, input:hover { border-color: var(--accent-line); }
 #work { display: grid; grid-template-columns: 72px minmax(0, 1fr) 236px; min-height: 0; }
 #work.nopane { grid-template-columns: 72px minmax(0, 1fr); } #work.nopane #pane { display: none; }
 #palette { background: var(--chrome); border-right: 1px solid var(--line); padding: 5px; overflow: hidden auto; scrollbar-width: thin; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; align-content: start; }
-#palette button { height: 29px; display: grid; place-items: center; padding: 0; } #palette hr { grid-column: 1 / -1; width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+#palette button { height: 29px; display: grid; place-items: center; padding: 0; position: relative; }
+#palette .grouped::after { content: ""; position: absolute; right: 2px; bottom: 2px; border: 2.5px solid; border-color: transparent var(--ink-2) var(--ink-2) transparent; } #palette hr { grid-column: 1 / -1; width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
 #stagewrap { position: relative; min-width: 0; min-height: 0; display: grid; grid-template: 20px minmax(0, 1fr) / 20px minmax(0, 1fr); background: var(--desk); }
 #stagewrap.noruler { grid-template: 0 minmax(0, 1fr) / 0 minmax(0, 1fr); } #stagewrap.noruler :is(#corner, #rulerh, #rulerv) { visibility: hidden; }
 #corner { font-size: 9px; color: var(--ink-2); display: grid; place-items: center; background: var(--chrome); overflow: hidden; }
@@ -61,7 +62,7 @@ select:hover, input:hover { border-color: var(--accent-line); }
 .overlay { pointer-events: none; }
 .overlay .hov { fill: #0b6b7033; stroke: none; } .overlay .hov.ln { stroke: #0b6b7033; stroke-linecap: round; } .overlay .hov.del { fill: #c2410c44; } .overlay .hov.del.ln { stroke: #c2410c44; }
 .overlay .seld { fill: #2f9ea633; } .overlay .seld.ln { stroke: #2f9ea633; } .overlay rect.seld { fill: #2f9ea61f; }
-.overlay .box { fill: none; stroke: var(--accent); } .overlay .handle { fill: #fff; stroke: var(--accent); } .overlay .band { fill: #0b6b7014; stroke: var(--accent); stroke-dasharray: 3 2; }
+.overlay .box { fill: none; stroke: var(--accent); } .overlay .handle { fill: #fff; stroke: var(--accent); } .overlay .handle.bend { fill: var(--accent); stroke: #fff; } .overlay .band { fill: #0b6b7014; stroke: var(--accent); stroke-dasharray: 3 2; }
 .overlay .warn { fill: none; stroke: var(--warn); } .overlay .note { font-family: "Segoe UI", sans-serif; font-weight: 600; fill: var(--accent-dark); }
 .inplace { position: absolute; height: auto; border: 1px solid var(--accent); border-radius: 2px; padding: 2px 4px; background: #fff; outline: none; resize: none; overflow: hidden; white-space: pre; box-sizing: border-box; }
 
@@ -80,6 +81,11 @@ select:hover, input:hover { border-color: var(--accent-line); }
 
 .menu { position: fixed; z-index: 50; background: #fff; border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 26px #0f2a2c33; padding: 5px; min-width: 130px; max-height: 80vh; overflow: auto; }
 .menu > button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 5px 10px 5px 6px; text-align: left; } .menu .sw { display: grid; grid-template-columns: repeat(6, 24px); gap: 4px; padding: 4px; } .menu .sw button { width: 24px; height: 24px; border: 1px solid #0002; padding: 0; }
+.menu .wide { width: 100%; padding: 5px 6px; text-align: left; }
+.menu.list { min-width: 168px; } .menu.list hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; } .menu.list > button { gap: 7px; min-height: 26px; padding-block: 3px; }
+.menu .tick { width: 12px; color: var(--accent); font-weight: 700; } .menu .pic { width: 18px; } .menu .pic svg.ic { width: 18px; height: 18px; } .menu .name { flex: 1; white-space: nowrap; } .menu kbd { margin-left: 18px; color: var(--ink-2); font-size: 11px; }
+.menu .dot { width: 12px; height: 12px; border-radius: 3px; border: 1px solid #0003; } .menu .more { color: var(--ink-2); font-size: 15px; line-height: 1; } .menu [aria-expanded=true] { background: var(--hover); }
+.menu-field { padding: 2px 6px; width: 216px; } .menu-field .field > label { padding: 0; }
 .menu label { display: flex; align-items: center; gap: 8px; padding: 5px; }
 .ptable { display: grid; grid-template-columns: repeat(18, 30px); gap: 2px; } .ptable button { height: 30px; padding: 0; background: var(--chrome); border-color: var(--line); } .ptable button:hover { background: var(--accent-soft); } .ptable .common { background: var(--accent-soft); font-weight: 600; }
 

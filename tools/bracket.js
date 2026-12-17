@@ -6,7 +6,7 @@ const button = (kind, name) => ({ id: 'bracket.' + kind, name: name + ' brackets
 export default {
   id: 'bracket',
   hint: 'Drag around a structure',
-  buttons: [button('square', 'Square'), button('round', 'Round'), button('curly', 'Curly')],
+  buttons: [button('square', 'Square'), button('round', 'Round'), button('curly', 'Curly')], // [ ( {,
   drag: g => dragBox(g, { type: 'bracket', kind: g.options.kind, sub: '', sup: '' }),
   finished: selectMade,
 };

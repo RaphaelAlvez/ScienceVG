@@ -11,6 +11,7 @@ shortcuts.js       keyboard shortcuts
 
 src/core/          chemistry and drawing, without any user interface
   model.js           the document: atoms, bonds, objects, rings
+  arrow.js           arrows and lines: their settings and the circle they follow
   edit.js            operations such as growing a bond, adding a ring or cleaning up
   chem.js            elements, labels, formulas and masses
   smiles.js          reading and writing SMILES
@@ -24,6 +25,8 @@ src/app/           what the program does
   files.js           opening, saving, clipboard, crash recovery
   plugins.js         installing and loading plugins
 src/ui/            the window: ribbon, palette, panes, dialogs
+  context-menu.js    what the right-click menus contain
+  palette.js         the drawing bar, and which tools share a button
 src/generated/     made by the build; do not edit
 
 test/              run with npm test

@@ -2,7 +2,8 @@
 import { atomNear } from '../core/edit.js';
 import { adjacency, findRings } from '../core/model.js';
 import { samplePath } from '../core/path.js';
-import { layoutLabel, objectBox, controlPoint } from '../core/render.js';
+import { arrowPoints } from '../core/arrow.js';
+import { layoutLabel, objectBox } from '../core/render.js';
 import { middle, segmentDistance, insidePolygon } from './geometry.js';
 
 /** The atom, bond or object at a point: { type, id } or null. `k` is screen pixels per point. */
@@ -29,19 +30,13 @@ export function hitTest(doc, p, k) {
 }
 
 function hitObject(doc, o, p, reach) {
-  if (o.type === 'arrow' || o.kind === 'line') {
-    const c = o.bend ? controlPoint(o) : { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
-    const at = t => ({ x: (1 - t) ** 2 * o.x1 + 2 * t * (1 - t) * c.x + t * t * o.x2, y: (1 - t) ** 2 * o.y1 + 2 * t * (1 - t) * c.y + t * t * o.y2 });
-    for (let i = 0; i < 16; i++) if (segmentDistance(p, at(i / 16), at((i + 1) / 16)) < reach + 2) return true;
-    return false;
-  }
+  /** Is the point on a line through these points? */
+  const on = line => line.some((q, i) => i && segmentDistance(p, line[i - 1], q) < reach + 2);
+  if (o.type === 'arrow') return on(arrowPoints(o));
   const b = objectBox(o, doc);
   if (p.x < b[0] - reach || p.x > b[2] + reach || p.y < b[1] - reach || p.y > b[3] + reach) return false;
   if (o.type === 'text' || o.fill || o.kind === 'image') return true;
-  if (o.kind === 'path') {
-    const line = samplePath(o);
-    return line.some((q, i) => i && segmentDistance(p, line[i - 1], q) < reach + 2);
-  }
+  if (o.kind === 'path') return on(samplePath(o));
   const sides = Math.min(p.x - b[0], b[2] - p.x);
   return o.type === 'bracket' ? sides < reach + 4 : Math.min(sides, p.y - b[1], b[3] - p.y) < reach + 2;
 }

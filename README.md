@@ -11,6 +11,9 @@ It is built to be extended. Tools, file formats, abbreviations and shortcuts eac
 ## What it does
 
 - Draws bonds, rings, chains, charges, lone pairs, arrows, shapes, brackets and captions.
+- Right-click anything to change it: element, charge, isotope, bond style, arrow type, font, colour, highlight, alignment, order and more.
+- Arrows bend. Drag the middle dot to curve one, for electron pushing or a catalytic cycle, and drag an end to make it longer along the same line or circle.
+- Buttons with a small corner mark hold several tools. Right-click to pick another; the button remembers it.
 - Colours atoms, highlights atoms and bonds, and fills rings.
 - Works out formula, molecular weight, exact mass and composition, and marks atoms with too many bonds.
 - Expands labels such as Boc, Cbz or TMS into structures, and shortens structures back into labels.

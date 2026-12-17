@@ -1,7 +1,9 @@
 // Editing operations on a document. No DOM and no interaction state.
 import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing } from './model.js';
-import { bounds, objectBox, doubleSide } from './render.js';
+import { parseLabel } from './chem.js';
+import { bounds, objectBox, doubleSide, chargeOf } from './render.js';
 import { setPath, pathPoints } from './path.js';
+import { mirrorHeads } from './arrow.js';
 
 export const DEG = Math.PI / 180;
 
@@ -187,10 +189,11 @@ export function transform(doc, ids, fn, { scale = 1, mirror = false } = {}) {
         o.x = c.x - w * scale / 2 + off * scale;
         o.y = c.y - h * scale / 2;
       } else if (o.kind === 'path') setPath(o, pathPoints(o).map(fn));
-      else if (o.type === 'arrow' || o.kind === 'line' || scale !== 1) {
+      else if (o.type === 'arrow' || scale !== 1) {
         const p = fn({ x: o.x1, y: o.y1 }), q = fn({ x: o.x2, y: o.y2 });
         Object.assign(o, { x1: p.x, y1: p.y, x2: q.x, y2: q.y });
         if (o.bend) o.bend *= scale * (mirror ? -1 : 1);
+        if (mirror && o.type === 'arrow') mirrorHeads(o);
       } else {
         const m = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 }, c = fn(m);
         o.x1 += c.x - m.x;
@@ -394,9 +397,36 @@ export function setBonds(doc, ids, look) {
   }
 }
 
-/** Change an atom's charge; its hydrogens go back to automatic. */
-export function addCharge(atom, q) {
-  if (atom.label) return;
-  atom.charge = Math.max(-4, Math.min(8, atom.charge + q));
+/** Set the charge of an atom, or the one at the end of its label. Hydrogens go back to automatic. */
+export function setCharge(atom, q) {
+  q = Math.max(-4, Math.min(8, q));
+  if (atom.label) {
+    const p = parseLabel(atom.label);
+    if (p.ok) atom.label = p.core + (q ? (q > 0 ? '+' : '-') + (Math.abs(q) > 1 ? Math.abs(q) : '') : '');
+    return;
+  }
+  atom.charge = q;
   atom.h = null;
+}
+/** Raise or lower a charge. */
+export const addCharge = (atom, q) => setCharge(atom, chargeOf(atom) + q);
+
+/* ---------- front and back ---------- */
+/** Draw things in front of or behind everything else. Whole molecules move together. */
+export function stack(doc, ids, front) {
+  const move = (map, chosen) => { // later entries are drawn on top
+    const entries = Object.entries(map), picked = entries.filter(([id]) => chosen(id)), rest = entries.filter(([id]) => !chosen(id));
+    return Object.fromEntries(front ? [...rest, ...picked] : [...picked, ...rest]);
+  };
+  for (const id of ids) if (doc.objects[id]) doc.objects[id].back = !front;
+  doc.objects = move(doc.objects, id => ids.has(id));
+
+  const atoms = new Set(components(doc).filter(m => m.some(id => ids.has(id))).flat());
+  if (!atoms.size) return;
+  const box = bounds(doc, atoms);
+  doc.atoms = move(doc.atoms, id => atoms.has(id));
+  for (const o of Object.values(doc.objects)) { // molecules share one layer, so objects that overlap have to change sides
+    const b = objectBox(o, doc), apart = b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1];
+    if (!ids.has(o.id) && !apart) o.back = front;
+  }
 }

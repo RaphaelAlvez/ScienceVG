@@ -1,7 +1,8 @@
 // Document -> SVG markup. Everything is plain paths and text so any SVG editor can open it,
 // and every atom, bond and molecule is its own element with a stable id for animation.
 import { ELEMENTS, parseLabel, orientUnits, hillText } from './chem.js';
-import { pathPoints } from './path.js';
+import { pathPoints, samplePath } from './path.js';
+import { arrowCurve, arrowPath, arrowPoints, arrowKind } from './arrow.js';
 import { imageData, imageURL } from './images.js';
 import { adjacency, components, hCount, shortestPath, analyse, ringClosed } from './model.js';
 
@@ -63,6 +64,8 @@ function unitRuns(u) {
   return r;
 }
 
+/** The charge of an atom, or the one written at the end of its label. */
+export const chargeOf = a => a.label ? parseLabel(a.label).charge : a.charge;
 const chargeText = q => (Math.abs(q) > 1 ? Math.abs(q) : '') + (q > 0 ? '+' : '−');
 
 /** Positioned text runs plus their boxes, in document coordinates. */
@@ -80,11 +83,11 @@ export function layoutLabel(doc, a, nbrs) {
       if (i === (left ? units.length - 1 : 0)) r[0].anchor = left ? 'last' : 'first';
       line.push(...r);
     });
-    if (p.charge) line.push({ t: chargeText(p.charge), k: 'sup' });
+    if (p.charge && !a.circled) line.push({ t: chargeText(p.charge), k: 'sup' });
   } else {
     const h = hCount(a, nbrs), H = h ? [{ t: 'H' }, ...(h > 1 ? [{ t: String(h), k: 'sub' }] : [])] : [];
     const core = [...(a.isotope ? [{ t: String(a.isotope), k: 'sup' }] : []), { t: a.el, anchor: side === 'left' ? 'last' : 'first' }];
-    const q = a.charge ? [{ t: chargeText(a.charge), k: 'sup' }] : [];
+    const q = a.charge && !a.circled ? [{ t: chargeText(a.charge), k: 'sup' }] : [];
     if (side === 'left') line = [...H, ...core, ...q];
     else if (side === 'right' || !h) line = [...core, ...H, ...q];
     else {
@@ -259,7 +262,8 @@ function paint(p, color, cls = '') {
 /** Where each dot, lone pair or charge sits around an atom: [{ it, x, y, angle }]. */
 export function markSpots(doc, a, nbrs, label) {
   const st = doc.style, out = [], r = st.fontSize * 0.085;
-  const items = [...(a.charge && !label ? ['q'] : []), ...Array(a.radical).fill('dot'), ...Array(a.lone).fill('pair')];
+  const charge = a.circled ? chargeOf(a) : label ? 0 : a.charge; // charges that are not part of the label
+  const items = [...(charge ? ['q'] : []), ...Array(a.radical).fill('dot'), ...Array(a.lone).fill('pair')];
   if (!items.length) return out;
   const taken = nbrs.map(n => Math.atan2(n.o.y - a.y, n.o.x - a.x));
   if (label && !a.label && hCount(a, nbrs)) taken.push({ right: 0, left: Math.PI, down: Math.PI / 2, up: -Math.PI / 2 }[label.side]);
@@ -276,7 +280,7 @@ export function markSpots(doc, a, nbrs, label) {
     }
     taken.push(best);
     const u = { x: Math.cos(best), y: Math.sin(best) };
-    const d = (label ? exitLabel(label, a, u, 0, 1e3) : 0) + (it === 'q' ? st.fontSize * 0.42 : r * 2.4), x = a.x + u.x * d, y = a.y + u.y * d;
+    const d = (label ? exitLabel(label, a, u, 0, 1e3) : 0) + (it !== 'q' ? r * 2.4 : st.fontSize * (a.circled ? (label ? 0.36 : 0.5) : 0.42)), x = a.x + u.x * d, y = a.y + u.y * d;
     out.push({ it, x, y, angle: best + Math.PI / 2 });
   }
   return out;
@@ -287,7 +291,14 @@ function marks(doc, a, nbrs, label) {
   const st = doc.style, out = [], color = esc(atomColor(doc, a)), r = st.fontSize * 0.085;
   for (const { it, x, y, angle } of markSpots(doc, a, nbrs, label)) {
     const dot = (px, py) => `<circle cx="${n2(px)}" cy="${n2(py)}" r="${n2(r)}" fill="${color}"/>`;
-    if (it === 'q') {
+    if (it === 'q' && a.circled) {
+      const q = chargeOf(a), one = Math.abs(q) === 1, R = st.fontSize * (one ? 0.3 : 0.42), arm = n2(R * 0.55), w = n2(st.lineWidth * 0.9), sz = st.fontSize * 0.55;
+      const sign = one
+        ? `<path d="M${n2(x - arm)} ${n2(y)}h${n2(2 * arm)}${q > 0 ? `M${n2(x)} ${n2(y - arm)}v${n2(2 * arm)}` : ''}" stroke="${color}" stroke-width="${w}"/>`
+        : `<text font-size="${n2(sz)}" fill="${color}" x="${n2(x - textWidth(chargeText(q), sz, st.font) / 2)}" y="${n2(y + sz * 0.35)}">${chargeText(q)}</text>`;
+      out.push(`<g class="charge"><circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(R)}" fill="none" stroke="${color}" stroke-width="${w}"/>${sign}</g>`);
+    }
+    else if (it === 'q') {
       const t = chargeText(a.charge), sz = st.fontSize * 0.8;
       out.push(`<text class="charge" font-size="${n2(sz)}" fill="${color}" x="${n2(x - textWidth(t, sz, st.font) / 2)}" y="${n2(y + sz * 0.34)}">${t}</text>`);
     }
@@ -301,59 +312,59 @@ function marks(doc, a, nbrs, label) {
 }
 
 /* ---------- arrows, text, shapes ---------- */
-/** Control point of a curved arrow; `bend` is how far its middle bulges out. */
-export const controlPoint = o => {
-  const l = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) || 1;
-  return { x: (o.x1 + o.x2) / 2 - (o.y2 - o.y1) / l * o.bend * 2, y: (o.y1 + o.y2) / 2 + (o.x2 - o.x1) / l * o.bend * 2 };
-};
+/**
+ * The lines and heads that make up an arrow; see arrow.js for its settings.
+ * `size` is the length of a head. Returns parts for paint().
+ */
+function arrowParts(o, size = 4 + o.w * 5) {
+  const { w } = o, curve = arrowCurve(o), L = curve.length, { at } = curve;
+  const h = Math.min(size, L * 0.6), hw = h * 0.34, s = p => `${n2(p.x)} ${n2(p.y)}`, parts = [];
+  const dash = o.dash ? `${n2(w * 5)} ${n2(w * 4)}` : null;
 
-/** Shaft and heads of an arrow. */
-function arrowParts(o) {
-  const w = o.w, L = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) || 1, u = { x: (o.x2 - o.x1) / L, y: (o.y2 - o.y1) / L };
-  const h = Math.min(4 + w * 5, L * 0.6), hw = h * 0.34, s = p => `${n2(p.x)} ${n2(p.y)}`;
-  const at = (t, k = 0) => ({ x: o.x1 + u.x * t - u.y * k, y: o.y1 + u.y * t + u.x * k });
-  const head = (tip, d, half) => {
-    const q = (b, k) => ({ x: tip.x - d.x * b - d.y * k, y: tip.y - d.y * b + d.x * k });
-    const pts = half ? [q(0, 0), q(h, half * hw * 1.15), q(h * 0.72, 0)] : [q(0, 0), q(h, hw), q(h * 0.72, 0), q(h, -hw)];
-    return { d: `M${pts.map(s).join('L')}Z`, fill: true };
+  /** A head at the end of the line, or at its start. `side` moves it sideways, for equilibrium arrows. */
+  const head = (kind, atStart, side = 0) => {
+    const tip = at(atStart ? 0 : L, side), inner = at(atStart ? h * 0.72 : L - h * 0.72, side);
+    const l = Math.hypot(tip.x - inner.x, tip.y - inner.y) || 1, d = { x: (tip.x - inner.x) / l, y: (tip.y - inner.y) / l };
+    const q = (back, k) => ({ x: tip.x - d.x * back - d.y * k, y: tip.y - d.y * back + d.x * k });
+    if (kind === 'full') parts.push({ d: `M${[q(0, 0), q(h, hw), q(h * 0.72, 0), q(h, -hw)].map(s).join('L')}Z`, fill: true });
+    if (kind === 'open') parts.push({ d: `M${[q(h * 0.85, hw * 1.15), q(0, 0), q(h * 0.85, -hw * 1.15)].map(s).join('L')}`, w, join: true });
+    if (kind === 'left' || kind === 'right') {
+      const half = kind === 'right' ? 1 : -1;
+      parts.push({ d: `M${[q(0, 0), q(h, half * hw * 1.15), q(h * 0.72, 0)].map(s).join('L')}Z`, fill: true });
+    }
   };
-  const dash = `${n2(w * 5)} ${n2(w * 4)}`, neg = { x: -u.x, y: -u.y }, back = h * 0.74;
-  switch (o.kind) {
-    case 'resonance': return [{ d: `M${s(at(back))}L${s(at(L - back))}`, w, butt: 1 }, head(at(L), u), head(at(0), neg)];
-    case 'equilibrium': {
-      const g = hw * 0.55 + w / 2;
-      return [
-        { d: `M${s(at(0, -g))}L${s(at(L - w, -g))}`, w, butt: 1 },
-        head(at(L, -g), u, -1),
-        { d: `M${s(at(w, g))}L${s(at(L, g))}`, w, butt: 1 },
-        head(at(0, g), neg, -1)
-      ];
-    }
-    case 'retro': {
-      const g = hw * 0.62, k = hw * 1.5;
-      return [{
-        d: `M${s(at(0, g))}L${s(at(L - g, g))}M${s(at(0, -g))}L${s(at(L - g, -g))}M${s(at(L - k, k))}L${s(at(L))}L${s(at(L - k, -k))}`,
-        w,
-        join: 1
-      }];
-    }
-    case 'failed': {
-      const m = L / 2, k = hw * 1.3;
-      return [
-        { d: `M${s(at(0))}L${s(at(L - back))}`, w, butt: 1 },
-        head(at(L), u),
-        { d: `M${s(at(m - k, -k))}L${s(at(m + k, k))}M${s(at(m - k, k))}L${s(at(m + k, -k))}`, w }
-      ];
-    }
-    case 'curved': case 'fishhook': {
-      const c = controlPoint(o), l = Math.hypot(o.x2 - c.x, o.y2 - c.y) || 1, d = { x: (o.x2 - c.x) / l, y: (o.y2 - c.y) / l };
-      return [
-        { d: `M${n2(o.x1)} ${n2(o.y1)}Q${s(c)} ${s({ x: o.x2 - d.x * back, y: o.y2 - d.y * back })}`, w },
-        head({ x: o.x2, y: o.y2 }, d, o.kind === 'fishhook' ? (o.bend > 0 ? 1 : -1) : 0)
-      ];
-    }
-    default: return [{ d: `M${s(at(0))}L${s(at(L - back))}`, w, butt: 1, dash: o.kind === 'dashed' ? dash : null }, head(at(L), u)];
+  /** How much shorter the line must be so that it does not stick out of a head. */
+  const gap = kind => kind === 'none' ? 0 : kind === 'open' ? w / 2 : h * 0.74;
+
+  if (o.shaft === 'equilibrium') {
+    const side = hw * 0.55 + w / 2, trim = kind => kind === 'left' || kind === 'right' ? w : gap(kind);
+    parts.push({ d: arrowPath(curve, 0, L - trim(o.head), -side), w, butt: true, dash });
+    head(o.head, false, -side);
+    parts.push({ d: arrowPath(curve, trim(o.tail), L, side), w, butt: true, dash });
+    head(o.tail, true, side);
+  } else if (o.shaft === 'double') { // any head becomes a wide open one that closes the two lines
+    const side = hw * 0.62, wide = hw * 1.5, from = o.tail === 'none' ? 0 : side, to = L - (o.head === 'none' ? 0 : side);
+    parts.push({ d: arrowPath(curve, from, to, side) + arrowPath(curve, from, to, -side), w, butt: true, dash });
+    if (o.head !== 'none') parts.push({ d: `M${[at(L - wide, wide), at(L), at(L - wide, -wide)].map(s).join('L')}`, w, join: true });
+    if (o.tail !== 'none') parts.push({ d: `M${[at(wide, wide), at(0), at(wide, -wide)].map(s).join('L')}`, w, join: true });
+  } else {
+    parts.push({ d: arrowPath(curve, gap(o.tail), L - gap(o.head)), w, butt: true, dash });
+    head(o.head, false);
+    head(o.tail, true);
   }
+  if (o.cross) {
+    const m = L / 2, k = hw * 1.3;
+    parts.push({ d: `M${s(at(m - k, -k))}L${s(at(m + k, k))}M${s(at(m - k, k))}L${s(at(m + k, -k))}`, w });
+  }
+  return parts;
+}
+
+/** A small picture of an arrow for buttons and menus, drawn on the 24 x 24 grid of the icons. */
+export function arrowIcon(spec) {
+  const o = { ...spec, w: 1.4, ...(spec.curve ? { x1: 3, y1: 16, x2: 21, y2: 16, bend: spec.curve * 24 } : { x1: 2, y1: 12, x2: 22, y2: 12, bend: 0 }) };
+  return arrowParts(o, spec.shaft === 'equilibrium' ? 8 : 7.5).map(p => p.fill
+    ? `<path d="${p.d}" fill="currentColor" stroke="none"/>`
+    : `<path d="${p.d}" stroke-width="${p.w}" stroke-linecap="butt"${p.dash ? ' stroke-dasharray="3 2"' : ''}/>`).join('');
 }
 
 /** Caption text: `_{}` and `^{}` set sub/superscripts; chem mode subscripts formula digits by itself. */
@@ -466,7 +477,7 @@ function objectMarkup(doc, o, embed) {
     return `<text id="${o.id}" class="caption" xml:space="preserve" font-family="${esc(o.font)}, Arial, sans-serif" font-size="${n2(o.size)}"${o.bold ? ' font-weight="bold"' : ''}${o.italic ? ' font-style="italic"' : ''} fill="${esc(c || '#000000')}">${body}</text>`;
   }
   if (o.type === 'arrow')
-    return `<g id="${o.id}" class="arrow arrow-${o.kind}">${arrowParts(o).map(p => paint(p, c, p.fill ? ' class="head"' : ' class="shaft"')).join('')}</g>`;
+    return `<g id="${o.id}" class="arrow arrow-${arrowKind(o)}">${arrowParts(o).map(p => paint(p, c, p.fill ? ' class="head"' : ' class="shaft"')).join('')}</g>`;
   if (o.type === 'bracket') {
     const x = Math.max(o.x1, o.x2) + 2, sz = doc.style.fontSize;
     const t = (v, y) => v
@@ -484,7 +495,6 @@ function objectMarkup(doc, o, embed) {
       : `<rect ${at} fill="#f2f2f2" stroke="#999999" stroke-width="0.5" stroke-dasharray="3 2"/>`;
   }
   const look = `id="${o.id}" class="shape" fill="${esc(o.fill || 'none')}" stroke="${esc(c || '#000000')}" stroke-width="${n2(o.w)}"${o.dash ? ` stroke-dasharray="${n2(o.w * 5)} ${n2(o.w * 4)}"` : ''}`;
-  if (o.kind === 'line') return `<line ${look} x1="${n2(o.x1)}" y1="${n2(o.y1)}" x2="${n2(o.x2)}" y2="${n2(o.y2)}"/>`;
   if (o.kind === 'ellipse') return `<ellipse ${look} cx="${n2(x + w / 2)}" cy="${n2(y + h / 2)}" rx="${n2(w / 2)}" ry="${n2(h / 2)}"/>`;
   return `<rect ${look} x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}"${o.kind === 'round' ? ` rx="${n2(Math.min(w, h) * 0.18)}"` : ''}/>`;
 }
@@ -517,6 +527,27 @@ function highlightMarkup(doc, ids, bonds, labels) {
   return `<g class="highlights">${shapes.map(s => draw(s, 0, esc(s.c))).join('')}${outline ? shapes.map(s => draw(s, t, tint(s.c, 0.22))).join('') : ''}</g>`;
 }
 
+/** The coloured area behind a highlighted caption, arrow, shape or bracket. */
+function objectHighlight(doc, o) {
+  if (!o.hl) return '';
+  const R = haloRadius(doc), outline = doc.style.highlightStyle !== 'solid', rim = Math.max(doc.style.lineWidth * 1.3, R * 0.2);
+  const draw = (inset, color) => {
+    const at = `class="highlight" data-for="${o.id}"`, b = objectBox(o, doc);
+    if (o.type === 'text' || o.kind === 'image') {
+      const p = R * 0.6 - inset;
+      return `<rect ${at} x="${n2(b[0] - p)}" y="${n2(b[1] - p)}" width="${n2(b[2] - b[0] + 2 * p)}" height="${n2(b[3] - b[1] + 2 * p)}" rx="${n2(Math.max(0, R - inset))}" fill="${color}"/>`;
+    }
+    const wide = o.type === 'arrow' && o.shaft !== 'single' ? 1.4 : 1;
+    const line = `${at} fill="none" stroke="${color}" stroke-width="${n2((R * wide - inset) * 2 + o.w)}" stroke-linecap="round" stroke-linejoin="round"`;
+    if (o.type === 'arrow') return `<path ${line} d="${arrowPath(arrowCurve(o))}"/>`;
+    if (o.type === 'bracket') return `<path ${line} d="${bracketPath(o)}"/>`;
+    if (o.kind === 'path') return `<path ${line} d="M${samplePath(o).map(p => `${n2(p.x)} ${n2(p.y)}`).join('L')}${o.closed ? 'Z' : ''}"/>`;
+    if (o.kind === 'ellipse') return `<ellipse ${line} cx="${n2((o.x1 + o.x2) / 2)}" cy="${n2((o.y1 + o.y2) / 2)}" rx="${n2(Math.abs(o.x2 - o.x1) / 2)}" ry="${n2(Math.abs(o.y2 - o.y1) / 2)}"/>`;
+    return `<rect ${line} x="${n2(b[0])}" y="${n2(b[1])}" width="${n2(b[2] - b[0])}" height="${n2(b[3] - b[1])}"/>`;
+  };
+  return draw(0, esc(o.hl)) + (outline ? draw(rim, tint(o.hl, 0.22)) : '');
+}
+
 /** One box around a whole label. */
 const labelBox = l => l.boxes.reduce((m, b) => [Math.min(m[0], b[0]), Math.min(m[1], b[1]), Math.max(m[2], b[2]), Math.max(m[3], b[3])]);
 
@@ -528,8 +559,8 @@ export function renderDoc(doc, { embed = false } = {}) {
     const l = layoutLabel(doc, doc.atoms[id], adj[id]);
     if (l) labels[id] = l;
   }
-  const objs = Object.values(doc.objects), front = o => !o.back;
-  let out = objs.filter(o => o.back).map(o => objectMarkup(doc, o, embed)).join('');
+  const objs = Object.values(doc.objects), front = o => !o.back, draw = o => objectHighlight(doc, o) + objectMarkup(doc, o, embed);
+  let out = objs.filter(o => o.back).map(draw).join('');
   components(doc, adj).forEach((ids, i) => {
     const bonds = [...new Set(ids.flatMap(id => adj[id].map(n => n.b)))];
     const info = analyse(doc, ids);
@@ -551,7 +582,7 @@ export function renderDoc(doc, { embed = false } = {}) {
     if (atoms) out += `<g class="atoms" font-family="${esc(st.font)}, Arial, sans-serif">${atoms}</g>`;
     out += '</g>';
   });
-  return out + objs.filter(front).map(o => objectMarkup(doc, o, embed)).join('');
+  return out + objs.filter(front).map(draw).join('');
 }
 
 /** Bounding box [x0, y0, x1, y1] of a set of ids, or of everything. */
@@ -571,12 +602,19 @@ export function bounds(doc, ids) {
       const r = doc.style.fontSize * 0.8;
       put(a.x - r, a.y - r, a.x + r, a.y + r);
     }
+    if (a.circled) for (const m of markSpots(doc, a, adj[id], l)) {
+      const r = doc.style.fontSize * 0.45;
+      put(m.x - r, m.y - r, m.x + r, m.y + r);
+    }
     if (a.hl || adj[id].some(n => n.b.hl)) {
       const r = haloRadius(doc) * 1.15, x = a.hl && l ? labelBox(l) : [a.x, a.y, a.x, a.y];
       put(x[0] - r, x[1] - r, x[2] + r, x[3] + r);
     }
   }
-  for (const id in doc.objects) if (has(id)) put(...objectBox(doc.objects[id], doc));
+  for (const id in doc.objects) if (has(id)) {
+    const o = doc.objects[id], x = objectBox(o, doc), r = o.hl ? haloRadius(doc) * 1.4 : 0;
+    put(x[0] - r, x[1] - r, x[2] + r, x[3] + r);
+  }
   return b[0] === Infinity ? null : b;
 }
 
@@ -588,14 +626,10 @@ export function objectBox(o, doc) {
   }
   let b = [Math.min(o.x1, o.x2), Math.min(o.y1, o.y2), Math.max(o.x1, o.x2), Math.max(o.y1, o.y2)];
   if (o.type === 'arrow') {
-    const p = o.kind === 'curved' || o.kind === 'fishhook' ? 0 : 2 + o.w * 2;
-    if (!p) {
-      const c = controlPoint(o), m = { x: (o.x1 + o.x2) / 4 + c.x / 2, y: (o.y1 + o.y2) / 4 + c.y / 2 };
-      b = [Math.min(b[0], m.x), Math.min(b[1], m.y), Math.max(b[2], m.x), Math.max(b[3], m.y)];
-    }
-    b = [b[0] - (p || 2), b[1] - (p || 2), b[2] + (p || 2), b[3] + (p || 2)];
+    const pad = 2 + o.w * 2, points = arrowPoints(o), xs = points.map(p => p.x), ys = points.map(p => p.y);
+    b = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
   }
-  if (o.head || o.tail) b = [b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3];
+  if (o.kind === 'path' && (o.head || o.tail)) b = [b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3];
   if (o.type === 'bracket' && doc && (o.sub || o.sup))
     b[2] += 3 + textWidth(o.sub.length > o.sup.length ? o.sub : o.sup, doc.style.fontSize * 0.85, doc.style.font);
   return b;

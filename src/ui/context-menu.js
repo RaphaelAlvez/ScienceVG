@@ -1,0 +1,252 @@
+// The right-click menus of the drawing. What is in them is listed here, one function per kind of thing.
+//
+// A menu is a list of items; see itemMenu() in menus.js:
+//   { label, run, icon, keys, checked, disabled }   does something
+//   { label, items }                                opens a submenu; `items` is a list, or a function that returns one
+//   { element }                                     anything else, such as a colour table
+//   null                                            a line between groups
+// Items that are `false` are left out, which keeps conditions short: isCarbon && { label: ... }
+import { BOND_TYPES, FONTS, adjacency, setAtomText, setBond, ringsWithin, ringFill } from '../core/model.js';
+import { SHAFTS, HEADS, ARROW_KINDS, arrowKind, setArrowKind, reverseArrow } from '../core/arrow.js';
+import { setCharge, unitsOf } from '../core/edit.js';
+import { chargeOf, labelVisible } from '../core/render.js';
+import { hitTest, ringAt } from '../app/hit-testing.js';
+import { $, h, field, numberField } from './dom.js';
+import { itemMenu, chooseItem, menuIsOpen, periodicMenu, colorPanel, SOFT } from './menus.js';
+import { setCaptionStyle } from './ribbon.js';
+import { HEAD_NAMES, SHAFT_NAMES } from './arrow-fields.js';
+
+/* =================== helpers =================== */
+/** The value that all things share, or undefined when they differ. */
+const shared = (things, get) => things.length && things.every(x => get(x) === get(things[0])) ? get(things[0]) : undefined;
+const plural = (n, word) => n === 1 ? word[0].toUpperCase() + word.slice(1) : `${n} ${word}s`;
+
+/** Helpers for one kind of thing ('atoms', 'bonds' or 'objects'), applied to every selected one. */
+function forEachOf({ editor }, kind, things) {
+  const ids = things.map(x => x.id);
+  const change = edit => editor.change(doc => ids.forEach(id => edit(doc[kind][id], doc)));
+  return {
+    change,
+    /** Choices of which one is ticked: options are [value, label, keys]. */
+    choices: (options, get, set) => options.map(([value, label, keys]) => ({ label, keys, checked: shared(things, get) === value, run: () => change((x, doc) => set(x, value, doc)) })),
+    /** An on/off item. */
+    toggle(label, key) {
+      const on = things.every(x => x[key]);
+      return { label, checked: on, run: () => change(x => { x[key] = !on; }) };
+    },
+  };
+}
+/** An item for a command from src/app/commands.js, with its shortcut. */
+function command(app, id, label) {
+  const c = app.registry.action(id);
+  return { label: label || c.name, icon: c.icon, keys: app.registry.keysFor(id), disabled: !!c.enabled && !c.enabled(app), run: () => app.run(id) };
+}
+/** A box for typing a number; Enter applies it. */
+function numberItem(label, value, limits, set) {
+  const input = numberField(value ?? '', v => chooseItem(() => set(v)), limits);
+  return { element: h('div', { className: 'menu-field' }, field(label, input)) };
+}
+const colorItem = (label, icon, value, choose, options) => ({ label, icon, swatch: value, items: () => [{ element: colorPanel(c => chooseItem(() => choose(c)), options) }] });
+
+/* =================== atoms =================== */
+const ELEMENTS = ['C', 'N', 'O', 'S', 'P', 'H', 'F', 'Cl', 'Br', 'I', 'B', 'Si'];
+/** Isotopes that chemists often draw. Others can be typed. */
+const ISOTOPES = { H: [2, 3], B: [10, 11], C: [11, 13, 14], N: [13, 15], O: [15, 17, 18], F: [18, 19], Si: [29], P: [31, 32, 33], S: [33, 34, 35], Cl: [35, 36, 37], Br: [76, 77, 79, 81], I: [123, 124, 125, 131] };
+const signed = q => q > 0 ? `+${q}` : q < 0 ? `−${-q}` : 'None';
+
+function atomItems(app, atoms, at) {
+  const { editor } = app, { change, choices, toggle } = forEachOf(app, 'atoms', atoms);
+  const ids = atoms.map(a => a.id), plain = atoms.filter(a => !a.label), element = shared(plain, a => a.el);
+  const adj = adjacency(editor.doc), label = a => a.label || a.el;
+  return [
+    {
+      label: 'Element', items: [
+        ...ELEMENTS.map(el => ({ label: el, checked: shared(atoms, label) === el, keys: app.registry.keysFor(`atom.label ${el}`), run: () => change((a, doc) => setAtomText(doc, a.id, el)) })),
+        null,
+        { label: 'All elements…', run: () => periodicMenu(at, el => editor.change(doc => ids.forEach(id => setAtomText(doc, id, el)))) },
+      ],
+    },
+    { label: 'Type a label…', keys: app.registry.keysFor('atom.edit'), run: () => editor.editAtom(ids[0], ids) },
+    atoms.some(a => a.label) && command(app, 'abbreviation.expand'),
+    null,
+    {
+      label: 'Charge', items: [
+        ...choices([2, 1, 0, -1, -2].map(q => [q, signed(q)]), chargeOf, setCharge),
+        null,
+        numberItem('Other', undefined, { min: -4, max: 8 }, v => change(a => setCharge(a, v))),
+        { ...toggle('Draw in a circle', 'circled'), disabled: atoms.every(a => !chargeOf(a)) },
+      ],
+    },
+    { label: 'Radical', items: choices([[0, 'None'], [1, 'One electron'], [2, 'Two electrons']], a => a.radical, (a, v) => { a.radical = v; }) },
+    { label: 'Lone pairs', items: choices([0, 1, 2, 3, 4].map(n => [n, n ? String(n) : 'None']), a => a.lone, (a, v) => { a.lone = v; }) },
+    plain.length > 0 && {
+      label: 'Isotope', items: [
+        ...choices([[0, 'Natural'], ...(ISOTOPES[element] || []).map(n => [n, `${n}${element}`])], a => a.isotope, (a, v) => { if (!a.label) a.isotope = v; }),
+        null,
+        numberItem('Mass', undefined, { max: 300 }, v => change(a => { if (!a.label) a.isotope = v; })),
+      ],
+    },
+    plain.length > 0 && { label: 'Hydrogens', items: choices([[null, 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, String(n)])], a => a.h, (a, v) => { if (!a.label) a.h = v; }) },
+    element === 'C' && atoms.some(a => a.show || !labelVisible(editor.doc, a, adj[a.id])) && toggle('Show the C', 'show'),
+  ];
+}
+
+/* =================== bonds =================== */
+const ORDERS = [[1, 'Single', 'single'], [2, 'Double', 'double'], [3, 'Triple', 'triple']];
+const STYLE_NAMES = { plain: 'Plain', wedge: 'Wedge', hash: 'Hashed wedge', hollow: 'Hollow wedge', bold: 'Bold', dash: 'Dashed', wavy: 'Wavy', dative: 'Dative', cross: 'Crossed' };
+/** The styles that exist for each bond order. */
+const STYLES = { 1: BOND_TYPES.filter(t => t !== 'cross'), 2: ['plain', 'dash', 'bold', 'cross'], 3: ['plain'] };
+const ONE_WAY = ['wedge', 'hash', 'hollow', 'dative'];
+
+function bondItems(app, bonds) {
+  const { change, choices } = forEachOf(app, 'bonds', bonds), keys = kind => app.registry.keysFor(`bond.set ${kind}`);
+  const order = shared(bonds, b => b.order);
+  return [
+    { label: 'Bond type', items: choices(ORDERS.map(([n, label, kind]) => [n, label, keys(kind)]), b => b.order, (b, n) => setBond(b, { order: n, type: STYLES[n].includes(b.type) ? b.type : 'plain' })) },
+    order !== 3 && { label: 'Bond style', items: choices((STYLES[order] || ['plain']).map(t => [t, STYLE_NAMES[t], keys(t)]), b => b.type, (b, type) => setBond(b, { order: b.order, type })) },
+    order === 2 && { label: 'Second line', items: choices([[null, 'Automatic'], ['c', 'Centred'], ['l', 'Left'], ['r', 'Right']], b => b.pos, (b, pos) => { b.pos = pos; }) },
+    bonds.some(b => ONE_WAY.includes(b.type)) && { label: 'Reverse direction', run: () => change(b => { if (ONE_WAY.includes(b.type)) [b.a, b.b] = [b.b, b.a]; }) },
+  ];
+}
+
+/* =================== arrows, shapes, brackets and captions =================== */
+function arrowItems(app, arrows) {
+  const { change, choices, toggle } = forEachOf(app, 'objects', arrows), kind = shared(arrows, arrowKind);
+  const heads = key => choices(HEADS.map(v => [v, HEAD_NAMES[v]]), o => o[key], (o, v) => { o[key] = v; });
+  const bent = arrows.some(o => o.bend), chord = o => Math.hypot(o.x2 - o.x1, o.y2 - o.y1);
+  return [
+    {
+      label: 'Arrow type', items: Object.keys(ARROW_KINDS).map(k => {
+        const { name, icon } = app.registry.buttons.get('arrow.' + k);
+        return { label: name, icon, checked: kind === k, run: () => change(o => setArrowKind(o, k)) };
+      }),
+    },
+    { label: 'End', items: heads('head') },
+    { label: 'Start', items: heads('tail') },
+    { label: 'Line', items: [...choices(SHAFTS.map(v => [v, SHAFT_NAMES[v]]), o => o.shaft, (o, v) => { o.shaft = v; }), null, toggle('Dashed', 'dash'), toggle('Crossed out', 'cross')] },
+    { label: bent ? 'Straighten' : 'Bend', run: () => change(o => { o.bend = bent ? 0 : -0.3 * chord(o); }) },
+    { label: 'Swap direction', run: () => change(reverseArrow) },
+  ];
+}
+function shapeItems(app, shapes) {
+  const { change, choices, toggle } = forEachOf(app, 'objects', shapes), drawn = shapes.filter(o => o.kind !== 'image');
+  if (!drawn.length) return [];
+  return [
+    drawn.every(o => o.kind !== 'path') && { label: 'Shape', items: choices([['ellipse', 'Ellipse or circle'], ['rect', 'Rectangle'], ['round', 'Rounded rectangle']], o => o.kind, (o, v) => { if (o.kind !== 'image') o.kind = v; }) },
+    colorItem('Fill', 'fill', shared(drawn, o => o.fill), c => change(o => { if (o.kind !== 'image') o.fill = c; }), { none: 'No fill' }),
+    toggle('Dashed', 'dash'),
+  ];
+}
+function bracketItems(app, brackets) {
+  const { change, choices } = forEachOf(app, 'objects', brackets);
+  return [
+    { label: 'Bracket type', items: choices([['square', '[  ]   Square'], ['round', '(  )   Round'], ['curly', '{  }   Curly']], o => o.kind, (o, v) => { o.kind = v; }) },
+    {
+      label: 'Subscript and superscript…', async run() {
+        const { doc } = app.editor, [first] = brackets;
+        const answer = await app.ui.ask({ title: 'Text beside the bracket', fields: [{ id: 'sub', label: 'Subscript', value: first.sub, maxLength: 40 }, { id: 'sup', label: 'Superscript', value: first.sup, maxLength: 40 }] });
+        if (answer && app.editor.doc === doc) change(o => Object.assign(o, answer));
+      },
+    },
+  ];
+}
+const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24, 36];
+function textItems(app, captions) {
+  const set = style => setCaptionStyle(app, style), value = key => shared(captions, o => o[key]);
+  const toggle = (label, key) => { const on = captions.every(o => o[key]); return { label, icon: key, checked: on, run: () => set({ [key]: !on }) }; };
+  const pick = (key, options) => options.map(([v, label]) => ({ label, checked: value(key) === v, run: () => set({ [key]: v }) }));
+  return [
+    captions.length === 1 && { label: 'Edit text…', icon: 'text', run: () => app.editor.editText(captions[0].id) },
+    toggle('Bold', 'bold'), toggle('Italic', 'italic'), toggle('Chemical formula', 'chem'),
+    { label: 'Font', items: pick('font', FONTS.map(f => [f, f])) },
+    { label: 'Size', items: [...pick('size', SIZES.map(n => [n, String(n)])), null, numberItem('Other', undefined, { min: 1, max: 400, step: 0.5 }, v => set({ size: v }))] },
+    { label: 'Text alignment', items: pick('align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]) },
+  ];
+}
+function lineWidthItem(app, objects) {
+  const { change, choices } = forEachOf(app, 'objects', objects), { lineWidth, boldWidth } = app.editor.doc.style;
+  const widths = [[lineWidth, `Normal (${lineWidth})`], [boldWidth, `Bold (${boldWidth})`], ...[1, 1.5, 3].filter(w => w !== lineWidth && w !== boldWidth).map(w => [w, String(w)])];
+  return { label: 'Line width', items: [...choices(widths, o => o.w, (o, v) => { o.w = v; }), null, numberItem('Other', undefined, { min: 0.1, max: 40, step: 0.1 }, v => change(o => { o.w = v; }))] };
+}
+
+/* =================== everything =================== */
+const ALIGNMENTS = [['left', 'Left edges'], ['center', 'Centres'], ['right', 'Right edges'], null, ['top', 'Top edges'], ['middle', 'Middles'], ['bottom', 'Bottom edges'], null, ['distH', 'Distribute across'], ['distV', 'Distribute down']];
+
+function selectionItems(app, at) {
+  const { editor } = app, { doc } = editor, things = kind => [...editor.picked()].map(id => doc[kind][id]).filter(Boolean);
+  const atoms = things('atoms'), bonds = things('bonds'), objects = things('objects'), all = [...atoms, ...bonds, ...objects];
+  const ofType = type => objects.filter(o => o.type === type);
+  // One section for each kind of thing. With several kinds selected, each becomes a submenu.
+  const sections = [
+    [atoms, 'atom', atomItems], [bonds, 'bond', bondItems], [ofType('arrow'), 'arrow', arrowItems],
+    [ofType('shape'), 'shape', shapeItems], [ofType('bracket'), 'bracket', bracketItems], [ofType('text'), 'caption', textItems],
+  ].filter(([list]) => list.length);
+  const own = sections.length === 1 ? sections[0][2](app, sections[0][0], at) : sections.map(([list, word, make]) => ({ label: plural(list.length, word), items: () => make(app, list, at) }));
+
+  const lines = objects.filter(o => o.type !== 'text' && o.kind !== 'image'), rings = ringsWithin(doc, editor.full());
+  const molecule = atoms[0] || bonds[0], several = unitsOf(doc, editor.full()).length > 1;
+  return [
+    ...own,
+    null,
+    colorItem('Colour', 'color', shared(all, x => x.color) || '#000000', c => app.run('style.color', c)),
+    colorItem('Highlight', 'highlight', shared(all, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT }),
+    rings.length > 0 && colorItem('Ring fill', 'fill', shared(rings, r => ringFill(doc, r)?.color), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT }),
+    lines.length > 0 && lineWidthItem(app, lines),
+    null,
+    command(app, 'edit.cut'), command(app, 'edit.copy'), command(app, 'edit.duplicate'), command(app, 'edit.delete'),
+    null,
+    command(app, 'arrange.front'), command(app, 'arrange.back'),
+    several && { label: 'Align', icon: 'align', items: ALIGNMENTS.map(a => a && { label: a[1], run: () => app.run(`arrange.align ${a[0]}`) }) },
+    (several || !ofType('text').length) && { label: 'Rotate and flip', icon: 'rotr', items: ['rotateLeft', 'rotateRight', 'flipHorizontal', 'flipVertical'].map(id => command(app, 'arrange.' + id)) },
+    molecule && null,
+    molecule && { label: 'Select the molecule', run: () => { editor.setTool({ t: 'select' }); editor.selectMolecule(molecule.id); } },
+    atoms.length > 1 && command(app, 'structure.clean'),
+    atoms.length > 1 && command(app, 'abbreviation.contract', 'Shorten to a label'),
+  ];
+}
+const pageItems = app => [
+  command(app, 'edit.paste'), command(app, 'edit.selectAll'),
+  null,
+  command(app, 'edit.undo'), command(app, 'edit.redo'),
+  null,
+  { label: 'Show the whole drawing', icon: 'fitp', run: () => app.editor.fitContent() },
+  { ...command(app, 'view.grid'), icon: null, checked: app.editor.grid },
+];
+
+/* =================== opening the menu =================== */
+export function listenToRightClicks(app) {
+  const { editor } = app, stage = $('#stage');
+  addEventListener('contextmenu', e => {
+    // Text boxes and the rest of the window keep the menu of the browser. The menu key acts on the selection.
+    const byKey = e.target === document.body && editor.sel.size > 0;
+    if (!byKey && !stage.contains(e.target)) return;
+    e.preventDefault();
+    if (document.querySelector('dialog[open]') || !$('#backstage').hidden || (byKey && menuIsOpen())) return;
+    editor.cancel(); // a long press on a touch screen has already started a gesture
+    editor.closeText();
+    if (byKey) {
+      const b = editor.selBox(), page = stage.getBoundingClientRect(), at = { x: page.left + b[2] * editor.k, y: page.top + b[1] * editor.k };
+      return itemMenu(at, selectionItems(app, at));
+    }
+    openAt(app, editor.point(e), { x: e.clientX, y: e.clientY });
+  });
+}
+
+/** `p` is the place on the page, `at` the same place in the window. */
+function openAt(app, p, at) {
+  const { editor } = app, { doc } = editor, before = new Set(editor.sel), ring = ringAt(doc, p);
+  let hit = hitTest(doc, p, editor.k);
+  if (ring && hit?.type === 'obj' && doc.objects[hit.id].back) hit = null; // the ring is in front of that object
+  // Inside the selection the menu is about all of it. Anywhere else, what is clicked gets selected first.
+  const box = before.size ? editor.selBox() : null, inside = box && p.x > box[0] && p.x < box[2] && p.y > box[1] && p.y < box[3];
+  const target = hit ? [hit.id] : ring ? editor.full(new Set(ring.atoms)) : [];
+  if (hit ? !editor.picked().has(hit.id) : !inside) {
+    if (!target.length && !target.size) return itemMenu(at, pageItems(app));
+    editor.select(target);
+  }
+  const chosen = editor.sel, tool = editor.tool;
+  itemMenu(at, selectionItems(app, at), () => {
+    // While drawing, what was selected only for this menu is let go again.
+    if (!editor.toolDef?.keepsSelection && editor.tool === tool && editor.sel === chosen && !before.size) editor.select([]);
+  });
+}

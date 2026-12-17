@@ -1,9 +1,13 @@
 // The pane on the right: settings of whatever is selected, then formula and mass.
 import { setAtomText, atomText, adjacency, setBond, ringsWithin, ringFill, analyse, problems } from '../core/model.js';
 import { hill, hillText } from '../core/chem.js';
+import { chargeOf } from '../core/render.js';
+import { arrowKind, setArrowKind, ARROW_KINDS, reverseArrow } from '../core/arrow.js';
+import { setCharge } from '../core/edit.js';
 import { getAbbreviation } from '../core/abbreviations.js';
 import { $, h, field, selectField, numberField } from './dom.js';
 import { colorMenu, SOFT } from './menus.js';
+import { arrowFields } from './arrow-fields.js';
 import { setCaptionStyle } from './ribbon.js';
 
 const BOND_KINDS = [
@@ -53,10 +57,11 @@ function atomFields(app, atom) {
     out.push(h('button', { className: 'btn', textContent: 'Expand', onclick: () => app.run('abbreviation.expand') }));
   } else {
     out.push(
-      field('Charge', numberField(atom.charge, v => editor.change(doc => { Object.assign(doc.atoms[atom.id], { charge: v, h: null }); }), { min: -4, max: 8 })),
+      field('Charge', numberField(atom.charge, v => editor.change(doc => setCharge(doc.atoms[atom.id], v)), { min: -4, max: 8 })),
       field('Hydrogens', selectField([['auto', 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, n])], atom.h ?? 'auto', v => set('h', v === 'auto' ? null : +v))),
       field('Isotope', numberField(atom.isotope || '', v => set('isotope', v), { max: 300 })));
   }
+  if (chargeOf(atom)) out.push(field('Circled', checkbox(atom.circled, v => set('circled', v))));
   out.push(
     field('Radical', selectField([[0, 'None'], [1, 'One electron'], [2, 'Two electrons']], atom.radical, v => set('radical', +v))),
     field('Lone pairs', numberField(atom.lone, v => set('lone', v), { max: 4 })),
@@ -103,15 +108,15 @@ function objectFields(app, o) {
       h('p', { className: 'note-text', textContent: 'Type _{2} for a subscript or ^{2} for a superscript.' }));
   }
   if (o.type === 'arrow') {
-    out.push(field('Type', selectField(kinds('arrow'), o.kind, kind => editor.change(doc => {
-      const arrow = doc.objects[o.id], curved = kind === 'curved' || kind === 'fishhook';
-      arrow.kind = kind;
-      arrow.bend = curved ? arrow.bend || -Math.hypot(o.x2 - o.x1, o.y2 - o.y1) * 0.3 : 0;
-    }))));
+    const change = edit => editor.change(doc => edit(doc.objects[o.id])), now = arrowKind(o);
+    const names = Object.keys(ARROW_KINDS).map(k => [k, registry.buttons.get('arrow.' + k).name]);
+    out.push(field('Type', selectField(now === 'custom' ? [['custom', 'Custom'], ...names] : names, now, kind => kind !== 'custom' && change(arrow => setArrowKind(arrow, kind)))), ...arrowFields(o, set), h('div', { className: 'row' },
+      h('button', { className: 'btn', textContent: 'Swap direction', onclick: () => change(reverseArrow) }),
+      o.bend ? h('button', { className: 'btn', textContent: 'Straighten', onclick: () => set('bend', 0) }) : null));
   }
   if (o.type === 'shape' && !isPicture) {
-    if (!isPath) out.push(field('Type', selectField(kinds('shape'), o.kind, v => set('kind', v))));
-    if (isPath ? o.closed : o.kind !== 'line') out.push(field('Fill', colorField(o.fill, c => set('fill', c), { none: 'No fill' })));
+    if (!isPath) out.push(field('Type', selectField([['ellipse', 'Ellipse or circle'], ['rect', 'Rectangle'], ['round', 'Rounded rectangle']], o.kind, v => set('kind', v))));
+    if (!isPath || o.closed) out.push(field('Fill', colorField(o.fill, c => set('fill', c), { none: 'No fill' })));
     out.push(field('Dashed', checkbox(o.dash, v => set('dash', v))));
   }
   if (o.type === 'bracket') {
@@ -140,7 +145,7 @@ function mixedFields(app, atoms, bonds, objects) {
 }
 function highlightFields(app) {
   const { editor } = app, { doc } = editor;
-  const items = [...editor.picked()].map(id => doc.atoms[id] || doc.bonds[id]).filter(Boolean);
+  const items = [...editor.picked()].map(id => doc.atoms[id] || doc.bonds[id] || doc.objects[id]).filter(Boolean);
   if (!items.length) return [];
   const out = [field('Highlight', colorField(shared(items, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT }))];
   const rings = ringsWithin(doc, editor.full());

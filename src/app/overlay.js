@@ -1,6 +1,7 @@
 // Screen-only marks drawn over the page: selection, handles, hover, warnings. Never part of the saved file.
 import { problems } from '../core/model.js';
 import { objectBox } from '../core/render.js';
+import { arrowCurve, arrowPath } from '../core/arrow.js';
 
 export function overlayMarkup(editor) {
   const { doc, k, gesture, hover } = editor;
@@ -14,7 +15,8 @@ export function overlayMarkup(editor) {
       const A = doc.atoms[b.a], B = doc.atoms[b.b];
       out.push(`<line class="${cls} ln" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}" stroke-width="${radius * 1.3}"/>`);
     }
-    if (o) {
+    if (o?.type === 'arrow') out.push(`<path class="${cls} ln" style="fill:none" d="${arrowPath(arrowCurve(o))}" stroke-width="${radius * 1.3}"/>`);
+    else if (o) {
       const x = objectBox(o, doc);
       out.push(`<rect class="${cls}" x="${x[0] - 1}" y="${x[1] - 1}" width="${x[2] - x[0] + 2}" height="${x[3] - x[1] + 2}" rx="1"/>`);
     }
@@ -35,7 +37,7 @@ export function overlayMarkup(editor) {
         out.push(`<circle class="handle" cx="${x}" cy="${y}" r="${q * 1.2}" stroke-width="${1.2 / k}"/>`);
       } else {
         const round = name[0] === 'p' || name === 'bend' ? ` rx="${q}"` : '';
-        out.push(`<rect class="handle" x="${x - q}" y="${y - q}" width="${2 * q}" height="${2 * q}" stroke-width="${1.2 / k}"${round}/>`);
+        out.push(`<rect class="handle${name === 'bend' ? ' bend' : ''}" x="${x - q}" y="${y - q}" width="${2 * q}" height="${2 * q}" stroke-width="${1.2 / k}"${round}/>`);
       }
     }
   }

@@ -3,7 +3,8 @@
 // Events: 'change' (drawing), 'select', 'tool', 'view' (zoom), 'pointer' (mouse position).
 import { newDoc, pruneRings, components } from '../core/model.js';
 import { transform, DEG } from '../core/edit.js';
-import { renderDoc, bounds, controlPoint } from '../core/render.js';
+import { renderDoc, bounds } from '../core/render.js';
+import { arrowMiddle } from '../core/arrow.js';
 import { Gesture } from './gesture.js';
 import { middle, rotation } from './geometry.js';
 import { hitTest } from './hit-testing.js';
@@ -151,7 +152,8 @@ export class Editor extends EventTarget {
   }
   /** What a keyboard shortcut should act on. A selection wins over whatever the pointer happens to be on. */
   targets() {
-    const own = this.sel.size > 0, ids = own ? [...this.picked()] : this.hover ? [this.hover.id] : [];
+    // While drawing, a selected arrow or shape does not stop shortcuts from reaching the atom under the pointer.
+    const own = this.sel.size > 0 && (this.toolDef?.keepsSelection || [...this.sel].some(id => !this.doc.objects[id])), ids = own ? [...this.picked()] : this.hover ? [this.hover.id] : [];
     return { own, atoms: (own ? [...this.sel] : ids).filter(i => this.doc.atoms[i]), bonds: ids.filter(i => this.doc.bonds[i]) };
   }
 
@@ -207,15 +209,14 @@ export class Editor extends EventTarget {
     for (const id of [...s]) if (this.doc.bonds[id]) s.delete(id);
     return s.size ? bounds(this.doc, s) : null;
   }
-  /** The single selected arrow or line, which gets end handles instead of a box. */
-  lineSel() { const o = this.sel.size === 1 && this.doc.objects[[...this.sel][0]]; return o && (o.type === 'arrow' || o.kind === 'line') ? o : null; }
+  /** The single selected arrow or line, which gets handles on its ends and middle instead of a box. */
+  lineSel() { const o = this.sel.size === 1 && this.doc.objects[[...this.sel][0]]; return o?.type === 'arrow' ? o : null; }
   /** Drag handles of the selection: [name, x, y]. */
   handles() {
     const o = this.lineSel();
     if (o) {
-      const list = [['p1', o.x1, o.y1], ['p2', o.x2, o.y2]], c = controlPoint(o);
-      if (o.kind === 'curved' || o.kind === 'fishhook') list.push(['bend', (o.x1 + o.x2) / 4 + c.x / 2, (o.y1 + o.y2) / 4 + c.y / 2]);
-      return list;
+      const b = this.selBox(), m = arrowMiddle(o);
+      return [['p1', o.x1, o.y1], ['p2', o.x2, o.y2], ['bend', m.x, m.y], ['rot', (b[0] + b[2]) / 2, b[1] - 18 / this.k]];
     }
     const b = this.selBox();
     if (!b) return [];
@@ -235,6 +236,7 @@ export class Editor extends EventTarget {
       return;
     }
     if (e.button !== 0 || !this.toolDef) return;
+    if (e.ctrlKey && /Mac/.test(navigator.platform)) return; // Ctrl-click is a right click there
     const wasEditing = !!this.box;
     this.closeText();
     document.activeElement?.blur?.();

@@ -245,28 +245,26 @@ function fromTree(root) {
       dash = /Dash/.test(line);
     let head = e.at.ArrowheadHead,
       tail = e.at.ArrowheadTail,
-      kind = 'forward',
-      theta = +e.at.AngularSize || 0,
       spaced = +e.at.ArrowShaftSpacing > 0,
-      retro = e.at.ArrowheadType === 'Angle',
-      no = headed(e.at.NoGo);
+      open = e.at.ArrowheadType === 'Angle',
+      cross = !!headed(e.at.NoGo);
+    const theta = +e.at.AngularSize || 0;
     if (old) {
       head = { HalfHead: 'HalfLeft', NoHead: '' }[old] ?? 'Full';
       if (old === 'Resonance') tail = 'Full';
-      if (old === 'Equilibrium') {
-        head = tail = 'HalfLeft';
-        spaced = true;
-      }
-      retro = old === 'RetroSynthetic';
-      no = old === 'NoGo';
+      if (old === 'Equilibrium') head = tail = 'HalfLeft';
+      open = old === 'RetroSynthetic';
+      spaced = open || old === 'Equilibrium';
+      cross = old === 'NoGo';
     }
-    if (!headed(head) && headed(tail)) {
-      [from, to, head, tail] = [to, from, tail, null];
-      theta = -theta;
-      if (/Half/.test(head)) head = head === 'HalfLeft' ? 'HalfRight' : 'HalfLeft';
-    }
-    const half = /Half/.test(head || ''), L = dist(from, to);
+    const L = dist(from, to);
     if (L < 0.1) return;
+    const kindOfHead = v => !headed(v) ? 'none' : v === 'HalfLeft' ? 'left' : v === 'HalfRight' ? 'right' : open ? 'open' : 'full';
+    const both = headed(head) && headed(tail), shaft = spaced && !open && both ? 'equilibrium' : spaced ? 'double' : 'single';
+    const o = {
+      type: 'arrow', shaft, head: kindOfHead(head), tail: kindOfHead(tail), dash, cross, bend: 0,
+      x1: from.x, y1: from.y, x2: to.x, y2: to.y, w, color: c
+    };
     if (/Wavy/.test(line)) note('wavy arrows are drawn straight');
     const C = pt(e.at.Center3D);
     if (Math.abs(theta) > 1 && C) {
@@ -281,24 +279,14 @@ function fromTree(root) {
       const apex = { x: C.x + R * Math.cos(r0 + sg * t / 2), y: C.y + R * Math.sin(r0 + sg * t / 2) },
         n = { x: -(to.y - from.y) / L, y: (to.x - from.x) / L };
       const bend = (apex.x - (from.x + to.x) / 2) * n.x + (apex.y - (from.y + to.y) / 2) * n.y;
-      if (headed(head) && !headed(tail) && !dash && t < 2.8)
-        return put(z, { type: 'arrow', kind: half ? 'fishhook' : 'curved', x1: from.x, y1: from.y, x2: to.x, y2: to.y, w, bend, color: c });
+      if (t < 6) return put(z, { ...o, bend });
       return path(
         z,
         arc(C, { x: R, y: 0 }, { x: 0, y: R }, r0, r0 + sg * t),
         { w, dash, color: c, head: headed(head) ? 1 : 0, tail: headed(tail) ? 1 : 0 }
       );
     }
-    if (!headed(head))
-      return put(z, { type: 'shape', kind: 'line', x1: from.x, y1: from.y, x2: to.x, y2: to.y, w, dash, fill: null, back: false, color: c });
-    if (retro) kind = 'retro';
-    else if (no) kind = 'failed';
-    else if (headed(tail)) kind = spaced || half ? 'equilibrium' : 'resonance';
-    else if (dash) kind = 'dashed'; else if (half) kind = 'fishhook';
-    put(z, {
-      type: 'arrow', kind, x1: from.x, y1: from.y, x2: to.x, y2: to.y, w,
-      bend: kind === 'fishhook' && head === 'HalfRight' ? 0.01 : 0, color: c
-    });
+    put(z, o);
   }
   /** Lines, boxes, ovals, brackets and symbols. */
   function graphic(e, ctx) {
@@ -497,6 +485,11 @@ function fromTree(root) {
       continue;
     }
     const owner = atoms.get(rep?.at.object)?.a;
+    if (owner && /^Circle/.test(kind)) {
+      owner.circled = true;
+      if (owner.label && !owner.auto?.q) owner.auto = { radical: 0, ...owner.auto, q: kind === 'CirclePlus' ? 1 : -1 };
+      continue;
+    }
     if (owner && !owner.label) continue; // the atom already carries its charge or dot
     const s = {
       Electron: '•', RadicalCation: '•+', RadicalAnion: '•−', CirclePlus: '⊕', CircleMinus: '⊖', Dagger: '†', DoubleDagger: '‡',

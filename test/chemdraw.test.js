@@ -1,3 +1,4 @@
+import { arrowKind } from '../src/core/arrow.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readChemDraw } from '../importers/chemdraw/read.js';
@@ -37,7 +38,7 @@ test('CDXML aromatic order, captions, arrows and pages', () => {
     <graphic id="80" SupersededBy="81" BoundingBox="1 1 2 2" GraphicType="Line"/><arrow id="81" ArrowheadHead="Full" ArrowheadType="Solid" Head3D="200 20 0" Tail3D="100 20 0"/><arrow id="82" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowShaftSpacing="300" Head3D="200 40 0" Tail3D="100 40 0"/>
     <graphic id="83" BoundingBox="30 90 30 60" GraphicType="Bracket" BracketType="Square"/><graphic id="84" BoundingBox="80 60 80 90" GraphicType="Bracket" BracketType="Square"/>`);
   assert.equal(hillText(analyse(doc).f), 'C6H6'); assert.equal(Object.values(doc.rings)[0].color, '#ff0000');
-  const o = objs(doc); assert.equal(o.filter(x => x.type === 'bracket').length, 1); assert.deepEqual(o.filter(x => x.type === 'arrow').map(x => x.kind), ['forward', 'equilibrium']);
+  const o = objs(doc); assert.equal(o.filter(x => x.type === 'bracket').length, 1); assert.deepEqual(o.filter(x => x.type === 'arrow').map(arrowKind), ['forward', 'equilibrium']);
   const t = o.filter(x => x.type === 'text'); assert.deepEqual(t.map(x => x.text).sort(), ['KCN', 'one\n_{two}']);
   assert.ok(Math.abs(t.find(x => x.text === 'KCN').y - (54 - 9.2)) < 0.01); // stays on its own page
 });
