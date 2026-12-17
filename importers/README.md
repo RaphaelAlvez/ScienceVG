@@ -24,7 +24,7 @@ export default {
 };
 ```
 
-Leave out `read` or `write` if you only need the other one.
+Leave out `read` or `write` if you only need the other one. `read` may be `async`. If a file can hold several drawings, return `{ drawings: [doc, doc] }` and the user chooses one; [`office.js`](office.js) does this.
 
 - Positions are in points (1/72 inch) with y pointing down. A standard bond is 14.4 points long.
 - `notes` is for anything you had to approximate or leave out. The user sees the list, so nothing goes missing quietly.

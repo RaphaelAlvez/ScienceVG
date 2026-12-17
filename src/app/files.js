@@ -1,6 +1,6 @@
 // Opening, saving, exporting, printing, clipboard and crash recovery.
 // The file formats themselves live in the importers/ folder.
-import { toSVG, fromSVG, toPNG } from '../core/svgfile.js';
+import { toSVG, toPortableSVG, readSVG, isDrawing, toPNG } from '../core/svgfile.js';
 import { newDoc, normalize, addObject } from '../core/model.js';
 import { restoreImages } from '../core/images.js';
 import { extract, insert, removeIds } from '../core/edit.js';
@@ -21,6 +21,7 @@ export class Files extends EventTarget {
   dirty = false;  // are there unsaved changes?
   clip = null;    // the last copied drawing
   pastes = 1;     // how often it was pasted, so copies do not land on top of each other
+  ours = false;   // does the system clipboard certainly still hold that copy?
 
   constructor(app) {
     super();
@@ -34,6 +35,7 @@ export class Files extends EventTarget {
     });
     addEventListener('pagehide', () => this.remember());
     addEventListener('beforeunload', e => { if (this.dirty) e.preventDefault(); });
+    addEventListener('blur', () => { this.ours = false; }); // another program may copy something now
     document.addEventListener('copy', e => this.onCopy(e, false));
     document.addEventListener('cut', e => this.onCopy(e, true));
     document.addEventListener('paste', e => this.onPaste(e));
@@ -105,6 +107,10 @@ export class Files extends EventTarget {
     let result;
     try { result = await importer.read(new Uint8Array(await file.arrayBuffer()), { fileName: file.name }); }
     catch (e) { this.toast(`${file.name} could not be opened. ${e.message}`); return false; }
+    if (result.drawings) { // a Word file can hold several
+      result.doc = result.drawings.length > 1 ? await this.app.ui.chooseDrawing(file.name, result.drawings) : result.drawings[0];
+      if (!result.doc) return false;
+    }
     // Only our own format keeps its handle: saving never overwrites someone's ChemDraw file.
     this.show(normalize(result.doc), withoutExtension(file.name), importer.native ? handle : null);
     if (!importer.native) this.editor.fitContent();
@@ -125,10 +131,10 @@ export class Files extends EventTarget {
           this.name = withoutExtension(this.handle.name);
         }
         const stream = await this.handle.createWritable();
-        await stream.write(toSVG(this.editor.doc, { title: this.name }));
+        await stream.write(await toPortableSVG(this.editor.doc, { title: this.name }));
         await stream.close();
         this.toast(`Saved ${this.handle.name}`);
-      } else this.download(toSVG(this.editor.doc, { title: this.name }), this.name + '.svg', 'image/svg+xml');
+      } else this.download(await toPortableSVG(this.editor.doc, { title: this.name }), this.name + '.svg', 'image/svg+xml');
     } catch (e) {
       if (!cancelled(e)) this.toast('The file could not be saved: ' + e.message);
       return false;
@@ -165,6 +171,7 @@ export class Files extends EventTarget {
     return /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || !!document.querySelector('dialog[open]') || String(getSelection()).length > 0;
   }
   onCopy(event, cut) {
+    if (this.editing()) this.ours = false;
     if (this.editing() || !this.editor.sel.size) return;
     event.preventDefault();
     this.copy(cut);
@@ -175,6 +182,7 @@ export class Files extends EventTarget {
     if (!ids.size) return this.toast('Select something to copy first.');
     const part = this.clip = extract(editor.doc, ids);
     this.pastes = cut ? 0 : 1;
+    this.ours = true;
     storage.setJSON(CLIPBOARD, part);
     if (cut) {
       editor.change(doc => {
@@ -184,7 +192,7 @@ export class Files extends EventTarget {
     }
     try {
       const data = { 'image/png': toPNG(part, { dpi: 192 }) };
-      if (ClipboardItem.supports?.('image/svg+xml')) data['image/svg+xml'] = new Blob([toSVG(part)], { type: 'image/svg+xml' });
+      if (ClipboardItem.supports?.('image/svg+xml')) data['image/svg+xml'] = toPortableSVG(part).then(svg => new Blob([svg], { type: 'image/svg+xml' }));
       await navigator.clipboard.write([new ClipboardItem(data)]);
       this.toast(cut ? 'Cut' : 'Copied. You can also paste it into other programs as a picture.');
     } catch { this.toast('Copied inside ScienceVG only: the browser blocked the system clipboard.'); }
@@ -193,10 +201,27 @@ export class Files extends EventTarget {
     if (this.editing()) return;
     event.preventDefault();
     const text = event.clipboardData.getData('text/plain') || '';
-    if (/urn:(sciencevg|valence):document/.test(text)) { // the source of one of our own files
-      try { this.place(fromSVG(text), 0); } catch (e) { this.toast(e.message); }
-    } else if (text.trim()) this.pasteCaption(text);
+    if (text.trim()) this.pasteText(text);
     else this.paste();
+  }
+  pasteText(text) {
+    if (isDrawing(text)) this.pasteDrawing(text); // the source of one of our own files
+    else this.pasteCaption(text);
+  }
+  /** Insert a drawing that comes from another program, such as a picture copied in Word. */
+  async pasteDrawing(svg) {
+    let part;
+    try { part = await readSVG(svg); } catch (e) { return this.toast(e.message); }
+    const json = JSON.stringify(part);
+    let last = null;
+    try { last = JSON.stringify(normalize(JSON.parse(stored(CLIPBOARD)))); } catch { /* nothing was copied before */ }
+    this.ours = true;
+    if (json === last) return this.pasteCopy();
+    this.clip = part;
+    this.pastes = 1;
+    storage.setJSON(CLIPBOARD, part);
+    this.place(part);
+    this.toast('Pasted as an editable drawing. When you are done, copy it and paste it over the old picture.');
   }
   pasteCaption(text) {
     const { editor } = this, centre = editor.viewCentre();
@@ -206,18 +231,34 @@ export class Files extends EventTarget {
     editor.setTool({ t: 'select' });
     editor.select([id]);
   }
-  paste() {
+  /** Paste what is on the system clipboard. Browsers ask for permission, so this only looks there when something may have changed. */
+  async paste() {
+    if (this.ours) return this.pasteCopy();
+    let items;
+    try { items = await navigator.clipboard.read(); } catch {
+      if (stored(CLIPBOARD) || this.clip) this.toast('Pasted the last copy made in ScienceVG. To paste from other programs, allow this page to read the clipboard.');
+      return this.pasteCopy();
+    }
+    const get = async type => (await items.find(i => i.types.includes(type))?.getType(type))?.text();
+    const svg = await get('image/svg+xml'), text = svg ? '' : await get('text/plain') || '';
+    if (svg && isDrawing(svg)) return this.pasteDrawing(svg);
+    if (text.trim()) return this.pasteText(text);
+    if (items.some(i => i.types.some(t => t.startsWith('image/')))) return this.toast('The copied picture has no ScienceVG drawing in it, so it cannot be edited here.');
+    this.pasteCopy();
+  }
+  /** Paste the last copy made in ScienceVG. */
+  pasteCopy() {
     let part = this.clip;
     try { part = normalize(JSON.parse(stored(CLIPBOARD))); } catch { /* keep the copy in memory */ } // may come from another window
     if (!part) return this.toast('There is nothing to paste yet.');
     this.place(part, this.pastes * 12);
     this.pastes++;
   }
-  /** Insert a drawing into this one, scaled to the same bond length. */
-  place(part, offset) {
+  /** Insert a drawing into this one, scaled to the same bond length: moved by `offset`, or in the middle of the window. */
+  place(part, offset = null) {
     const { editor } = this, { doc } = editor, k = doc.style.bondLength / part.style.bondLength, b = bounds(part);
     if (!b) return;
-    const inPlace = Math.abs(k - 1) < 1e-6 && b[2] < doc.page.w && b[3] < doc.page.h, centre = editor.viewCentre();
+    const inPlace = offset !== null && Math.abs(k - 1) < 1e-6 && b[2] < doc.page.w && b[3] < doc.page.h, centre = editor.viewCentre();
     const dx = inPlace ? offset : centre.x - (b[0] + b[2]) / 2 * k, dy = inPlace ? offset : centre.y - (b[1] + b[3]) / 2 * k;
     const ids = editor.change(d => insert(d, part, dx, dy, k));
     editor.setTool({ t: 'select' });

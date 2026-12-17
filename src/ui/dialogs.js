@@ -1,4 +1,5 @@
 // Messages and questions.
+import { toSVG } from '../core/svgfile.js';
 import { $, h, field } from './dom.js';
 
 let toastTimer;
@@ -26,6 +27,17 @@ export async function confirmBox(title, text, buttons) {
     h('p', { textContent: text }),
     h('div', { className: 'actions' }, ...buttons.map(([value, label, main]) => h('button', { className: main ? 'btn primary' : 'btn', textContent: label, onclick: () => dialog.close(value) }))));
   return await openDialog(dialog) || 'cancel';
+}
+
+/** Choose one of several drawings. Resolves with the document, or null. */
+export async function chooseDrawing(fileName, drawings) {
+  const picture = doc => h('img', { src: 'data:image/svg+xml,' + encodeURIComponent(toSVG(doc)), alt: '' });
+  const dialog = h('dialog', { className: 'wide' },
+    h('h2', { textContent: `Which drawing from ${fileName}?` }),
+    h('div', { className: 'drawings' }, ...drawings.map((doc, i) => h('button', { className: 'btn', ariaLabel: `Drawing ${i + 1}`, onclick: () => dialog.close(String(i)) }, picture(doc)))),
+    h('div', { className: 'actions' }, h('button', { className: 'btn', textContent: 'Cancel', onclick: () => dialog.close('') })));
+  const answer = await openDialog(dialog);
+  return answer ? drawings[+answer] : null;
 }
 
 /**

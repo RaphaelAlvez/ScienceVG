@@ -60,6 +60,6 @@ test('a plugin cannot replace something that is already there', () => {
 test('files go to the right importer', () => {
   assert.equal(registry.importerFor('a.b.SVG').id, 'sciencevg');
   assert.equal(registry.importerFor('x.cdx').id, 'chemdraw');
-  assert.equal(registry.importerFor('x.docx'), null);
+  assert.equal(registry.importerFor('x.xyz'), null);
   assert.deepEqual([...registry.exporters.keys()].sort(), ['chemdraw', 'png']);
 });

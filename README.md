@@ -18,7 +18,18 @@ It is built to be extended. Tools, file formats, abbreviations and shortcuts eac
 - Works out formula, molecular weight, exact mass and composition, and marks atoms with too many bonds.
 - Expands labels such as Boc, Cbz or TMS into structures, and shortens structures back into labels.
 - Opens ChemDraw `.cdxml` and `.cdx` files, and exports `.cdxml`.
+- Goes into Word and comes back: see [Drawings in Word](#drawings-in-word).
 - Exports PNG at print resolution.
+
+## Drawings in Word
+
+1. Select the drawing, copy it and paste it into Word.
+2. To change it later, copy the picture in Word and paste it into ScienceVG. It is an editable drawing again, also after the document was saved and opened on another computer.
+3. Copy the changed drawing and paste it over the old picture.
+
+Copy only the picture, without text around it. The first time, the browser asks whether ScienceVG may read the clipboard. You can also open the `.docx` file in ScienceVG and choose a drawing from it; the file itself is not changed.
+
+Tested with Word for Windows and Microsoft Edge. Other combinations may lose the drawing: [`test/clipboard-check.html`](test/clipboard-check.html) shows what comes back.
 
 ## Running it
 
@@ -53,7 +64,7 @@ A drawing is an SVG file. Every molecule, atom and bond is its own element with 
 #b12 { animation: fade 1s infinite alternate; }
 ```
 
-The editable drawing is stored as JSON inside `<metadata>`, under the namespace `urn:sciencevg:document:1`. Programs that do not know ScienceVG ignore it. Changes made to the picture in another program are not read back, because ScienceVG always redraws from the JSON.
+The editable drawing is stored as JSON inside `<metadata>`, under the namespace `urn:sciencevg:document:1`. Programs that do not know ScienceVG ignore it. Word removes that part when it saves a document, so the same JSON is also stored, compressed, as the `id` of an invisible element. Changes made to the picture in another program are not read back, because ScienceVG always redraws from the JSON.
 
 ## Limits
 

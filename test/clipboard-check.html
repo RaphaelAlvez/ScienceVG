@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!-- Shows what another program puts on the clipboard, to find out whether a drawing comes back from it complete.
+     Open this file in a browser, copy a picture in Word or another program, and paste here. Nothing is sent anywhere. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Clipboard check - ScienceVG</title>
+<style>
+  body { font: 15px/1.5 "Segoe UI", system-ui, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; color: #17302f; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid #cfdcdc; padding: 6px 10px; text-align: left; vertical-align: top; }
+  pre { background: #f3f7f7; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+</style>
+<h1>Clipboard check</h1>
+<p>Copy a ScienceVG picture in Word, click on this page and press <kbd>Ctrl+V</kbd>. Allow the page to read the clipboard if the browser asks.</p>
+<div id="result" aria-live="polite"></div>
+<script>
+  const result = document.getElementById('result'), cell = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  document.addEventListener('paste', async event => {
+    event.preventDefault();
+    const rows = [['Browser', navigator.userAgent], ['Offered directly', [...event.clipboardData.types].join(', ') || 'nothing']];
+    let svg = '';
+    try {
+      const items = await navigator.clipboard.read();
+      rows.push(['Offered after asking', items.flatMap(i => i.types).join(', ') || 'nothing']);
+      const item = items.find(i => i.types.includes('image/svg+xml'));
+      if (item) svg = await (await item.getType('image/svg+xml')).text();
+    } catch (e) { rows.push(['Offered after asking', 'Not allowed: ' + e.message]); }
+    const metadata = /urn:(sciencevg|valence):document/.test(svg), carrier = /\sid=["']scvg1-/.test(svg);
+    rows.push(['SVG', svg ? `${svg.length} characters` : 'none'], ['Drawing in <metadata>', metadata ? 'yes' : 'no'], ['Drawing in an id', carrier ? 'yes' : 'no'],
+      ['Can ScienceVG edit it?', metadata || carrier ? 'Yes' : 'No']);
+    const table = document.createElement('table');
+    for (const [name, value] of rows) { const row = table.insertRow(); row.append(cell('th', name), cell('td', value)); }
+    result.replaceChildren(table, ...(svg ? [cell('h2', 'The SVG'), cell('pre', svg.slice(0, 20000))] : []));
+  });
+</script>
+</html>

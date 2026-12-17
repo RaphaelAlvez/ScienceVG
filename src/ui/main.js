@@ -9,7 +9,7 @@ import { Plugins } from '../app/plugins.js';
 import { core } from '../app/core-api.js';
 import { loadOwnAbbreviations } from '../app/abbreviation-commands.js';
 import { $ } from './dom.js';
-import { toast, confirmBox, ask } from './dialogs.js';
+import { toast, confirmBox, ask, chooseDrawing } from './dialogs.js';
 import { showShortcuts } from './shortcuts-dialog.js';
 import { showPlugins } from './plugins-dialog.js';
 import { showAbbreviations } from './abbreviations-dialog.js';
@@ -34,7 +34,7 @@ registerBuiltins(app.registry, builtins, shortcuts);
 loadOwnAbbreviations();
 app.editor = new Editor($('#stage'), $('#scroller'), app.registry);
 app.ui = {
-  toast, ask, confirm: confirmBox, refresh,
+  toast, ask, chooseDrawing, confirm: confirmBox, refresh,
   showShortcuts: () => showShortcuts(app),
   showPlugins: () => showPlugins(app),
   showAbbreviations: () => showAbbreviations(app),

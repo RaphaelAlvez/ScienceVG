@@ -1,13 +1,17 @@
 // ScienceVG files ARE SVG files: a clean picture, plus the editable document as JSON in <metadata>.
+//
+// Word and PowerPoint rewrite the SVG when a document is saved. They throw away <metadata>, attributes they do not know
+// and <desc>, but keep every id. So files and copies also carry the drawing, compressed, as the id of an invisible element.
 import { renderDoc, bounds, esc } from './render.js';
 import { normalize } from './model.js';
-import { addImage } from './images.js';
+import { addImage, imageData, fromBase64, toBase64 } from './images.js';
 
 const NS = 'urn:sciencevg:document:1';
+const CARRIER = 'scvg1-'; // the start of the id that holds the compressed drawing
 const OLD_NS = 'urn:valence:document:1'; // files saved before the project was renamed
 
 /** The drawing as an SVG file. It is cropped to its contents unless `page` is set. */
-export function toSVG(doc, { page = false, pad = 4, title = 'Drawing', background = null } = {}) {
+export function toSVG(doc, { page = false, pad = 4, title = 'Drawing', background = null, carried = null } = {}) {
   const b = page ? null : bounds(doc);
   const [x, y, w, h] = b
     ? [b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2].map(v => +v.toFixed(2))
@@ -16,7 +20,7 @@ export function toSVG(doc, { page = false, pad = 4, title = 'Drawing', backgroun
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}pt" height="${h}pt" viewBox="${x} ${y} ${w} ${h}">
 <title>${esc(title)}</title>
 <metadata><scvg:document xmlns:scvg="${NS}" encoding="json">${esc(JSON.stringify(doc))}</scvg:document></metadata>
-${background ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${esc(background)}"/>\n` : ''}${renderDoc(doc, { embed: true }).replace(/(<g id="mol)/g, '\n$1')}
+${carried ? `<defs><path id="${carried}" d="M0 0"/></defs>\n` : ''}${background ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${esc(background)}"/>\n` : ''}${renderDoc(doc, { embed: true }).replace(/(<g id="mol)/g, '\n$1')}
 </svg>
 `;
 }
@@ -31,6 +35,35 @@ export function fromSVG(text) {
   try { raw = JSON.parse(node.textContent); } catch { throw new Error('The drawing data in this file is damaged.'); }
   for (const i of xml.getElementsByTagName('image')) addImage(i.getAttribute('href') || i.getAttribute('xlink:href'));
   return normalize(raw);
+}
+
+/** Compress or expand bytes. */
+const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+/** Like toSVG(), for files and copies that may end up in a Word document and have to come back editable. */
+export async function toPortableSVG(doc, options) {
+  const packed = await through(new TextEncoder().encode(JSON.stringify(doc)), new CompressionStream('deflate-raw'));
+  return toSVG(doc, { ...options, carried: CARRIER + toBase64(packed).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
+}
+
+const carrierIn = text => text.match(new RegExp(`\\sid=["']${CARRIER}([\\w-]+)["']`))?.[1];
+/** Does this SVG contain a drawing that can be edited? */
+export const isDrawing = text => text.includes(NS) || text.includes(OLD_NS) || !!carrierIn(text);
+
+/** Read the editable drawing from an SVG, also after Word has rewritten it. */
+export async function readSVG(text) {
+  const packed = carrierIn(text);
+  if (text.includes(NS) || text.includes(OLD_NS) || !packed) return fromSVG(text);
+  let doc;
+  try { doc = normalize(JSON.parse(new TextDecoder().decode(await through(fromBase64(packed.replace(/-/g, '+').replace(/_/g, '/')), new DecompressionStream('deflate-raw'))))); }
+  catch { throw new Error('The drawing data in this picture is damaged.'); }
+  for (const [, url] of text.matchAll(/href=["'](data:image\/[^"']+)["']/g)) addImage(url);
+  for (const o of Object.values(doc.objects)) { // a picture that was encoded again is found by its place in the file
+    if (o.kind !== 'image' || imageData(o.img)) continue;
+    const from = text.indexOf(`id="${o.id}"`), url = from < 0 ? null : text.slice(from).match(/href=["'](data:image\/[^"']+)["']/)?.[1];
+    o.img = addImage(url) || o.img;
+  }
+  return doc;
 }
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
