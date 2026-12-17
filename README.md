@@ -2,6 +2,8 @@
 
 An image editor based on SVG for chemistry and science images. This was completely vibe coded.
 
+**[Open ScienceVG online](https://raphaelalvez.github.io/ScienceVG/)**, with nothing to install.
+
 ScienceVG (ScVG for short) is a chemical structure editor whose files are ordinary SVG pictures. A saved drawing opens in Illustrator, Inkscape or any browser, and opens again in ScienceVG as editable chemistry.
 
 It is built to be extended. Tools, file formats, abbreviations and shortcuts each live in their own folder or file, and plugins can be installed while the program is running.
