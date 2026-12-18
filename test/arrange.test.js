@@ -183,3 +183,53 @@ test('clean up: long chains become an exact zig-zag, whatever shape they were dr
     for (let i = 0; i < 29; i++) assert.ok(Math.abs(Math.hypot(A[i + 1].x - A[i].x, A[i + 1].y - A[i].y) - L) < L * 0.005, `${name}: bond ${i}`);
   }
 });
+
+test('breaking a bond makes two radicals', async () => {
+  const { breakBond } = await import('../tools/homolysis.js');
+  const { components } = await import('../src/core/model.js');
+  const doc = newDoc(), a = addAtom(doc, 0, 0, { el: 'O' }), b = addAtom(doc, 20, 0, { el: 'O' }), c = addAtom(doc, 40, 0);
+  const ab = addBond(doc, a.id, b.id), bc = addBond(doc, b.id, c.id, { order: 2 });
+  breakBond(doc, bc.id); // the double bond becomes single
+  assert.equal(doc.bonds[bc.id].order, 1);
+  assert.equal(doc.atoms[c.id].radical, 1);
+  breakBond(doc, ab.id); // a peroxide-like O–O bond goes, and nothing moves
+  assert.ok(!doc.bonds[ab.id]);
+  assert.equal(components(doc).length, 2);
+  assert.deepEqual([doc.atoms[a.id].radical, doc.atoms[b.id].radical], [1, 2]);
+  assert.deepEqual([doc.atoms[a.id].x, doc.atoms[b.id].x], [0, 20]);
+});
+
+test('clean up: rings become exact, and bonds out of rings follow the IUPAC directions', async () => {
+  const { cleanUp } = await import('../src/core/edit.js');
+  const L = 14.4, wobble = [1.5, -1, 0.8, -1.7, 1.2, -0.4, 0.9];
+  const ring = (d, n, cx, cy, r0) => {
+    const rad = L / (2 * Math.sin(Math.PI / n));
+    const ids = [...Array(n).keys()].map(i => addAtom(d, cx + rad * Math.cos(r0 + i * 2 * Math.PI / n) + wobble[i], cy + rad * Math.sin(r0 + i * 2 * Math.PI / n) - wobble[i + 1]).id);
+    ids.forEach((id, i) => addBond(d, id, ids[(i + 1) % n]));
+    return ids;
+  };
+  const deg = (d, b) => Math.atan2(d.atoms[b.b].y - d.atoms[b.a].y, d.atoms[b.b].x - d.atoms[b.a].x) * 180 / Math.PI;
+  const onStep = t => Math.abs(t / 15 - Math.round(t / 15)) < 1e-6;
+  // a hexagon with a sloppy side chain: every bond on a 15° direction, all bonds of the same length
+  let d = newDoc(), r = ring(d, 6, 100, 100, 0.2), m = addAtom(d, 125, 92);
+  addBond(d, r[0], m.id);
+  let last = m.id;
+  for (const [x, y] of [[140, 105], [152, 90], [168, 100]]) { const a = addAtom(d, x, y); addBond(d, last, a.id); last = a.id; }
+  cleanUp(d);
+  for (const b of Object.values(d.bonds)) {
+    assert.ok(onStep(deg(d, b)), `bond at ${deg(d, b)}°`);
+    assert.ok(Math.abs(Math.hypot(d.atoms[b.b].x - d.atoms[b.a].x, d.atoms[b.b].y - d.atoms[b.a].y) - L) < 1e-6);
+  }
+  // a pentagon: its substituent bisects the outside angle, then snaps onto the nearest 15° direction
+  d = newDoc(); r = ring(d, 5, 100, 100, 0.3);
+  const sub = addBond(d, r[0], addAtom(d, 125, 95).id);
+  cleanUp(d);
+  assert.ok(onStep(deg(d, sub)));
+  // two substituents on one ring atom: 60° apart (GR-4.2.3)
+  d = newDoc(); r = ring(d, 6, 100, 100, 0.1);
+  const [s1, s2] = [[128, 92], [126, 115]].map(([x, y]) => addBond(d, r[0], addAtom(d, x, y).id));
+  cleanUp(d);
+  assert.ok(Math.abs(Math.abs(deg(d, s1) - deg(d, s2)) - 60) < 1e-6);
+  cleanUp(d, null, { ringPairs60: false }); // or spread evenly over the outside angle
+  assert.ok(Math.abs(Math.abs(deg(d, s1) - deg(d, s2)) - 80) < 1e-6);
+});

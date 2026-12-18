@@ -1,6 +1,6 @@
 // Screen-only marks drawn over the page: selection, handles, hover, warnings. Never part of the saved file.
-import { problems } from '../core/model.js';
-import { objectBox } from '../core/render.js';
+import { problems, fontProblems } from '../core/model.js';
+import { objectBox, delocalShape } from '../core/render.js';
 import { arrowCurve, arrowPath } from '../core/arrow.js';
 
 export function overlayMarkup(editor) {
@@ -15,6 +15,11 @@ export function overlayMarkup(editor) {
       const A = doc.atoms[b.a], B = doc.atoms[b.b];
       out.push(`<line class="${cls} ln" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}" stroke-width="${radius * 1.3}"/>`);
     }
+    const r = doc.rings[id]; // a ring circle or delocalized curve
+    if (r?.circle) {
+      const s = delocalShape(doc, r);
+      out.push(s.circle ? `<circle class="${cls} ln" style="fill:none" cx="${s.circle.cx}" cy="${s.circle.cy}" r="${s.circle.r}" stroke-width="${radius * 0.9}"/>` : `<path class="${cls} ln" style="fill:none" d="${s.d}" stroke-width="${radius * 0.9}"/>`);
+    }
     if (o?.type === 'arrow') out.push(`<path class="${cls} ln" style="fill:none" d="${arrowPath(arrowCurve(o))}" stroke-width="${radius * 1.3}"/>`);
     else if (o) {
       const x = objectBox(o, doc);
@@ -24,8 +29,10 @@ export function overlayMarkup(editor) {
 
   if (editor.check) {
     for (const a of problems(doc)) out.push(`<circle class="warn" cx="${a.x}" cy="${a.y}" r="${doc.style.fontSize * 0.75}" stroke-width="${1.5 / k}"/>`);
+    for (const id of fontProblems(doc).odd) { const b = objectBox(doc.objects[id], doc); out.push(`<rect class="warn" x="${b[0] - 2}" y="${b[1] - 2}" width="${b[2] - b[0] + 4}" height="${b[3] - b[1] + 4}" rx="2" stroke-width="${1.5 / k}"/>`); }
   }
   for (const id of editor.picked()) mark(id, 'seld');
+  for (const [id, kind] of editor.flashing || []) if (doc.atoms[id] || doc.bonds[id]) mark(id, 'flash ' + kind);
 
   // A line from a caption to the atom it belongs to.
   const caption = editor.textSel(), host = caption && doc.atoms[caption.on];
@@ -51,10 +58,15 @@ export function overlayMarkup(editor) {
 
   // What the next click would act on.
   if (hover && !gesture) {
-    if (hover.type === 'ring') out.push(`<polygon class="hov" points="${hover.atoms.map(i => `${doc.atoms[i].x},${doc.atoms[i].y}`).join(' ')}"/>`);
+    if (hover.type === 'deloc') { if (!editor.sel.has(hover.id)) mark(hover.id, 'hov' + (editor.toolDef?.deletes ? ' del' : '')); }
+    else if (hover.type === 'ring') out.push(`<polygon class="hov" points="${hover.atoms.map(i => `${doc.atoms[i].x},${doc.atoms[i].y}`).join(' ')}"/>`);
     else if (!editor.picked().has(hover.id)) mark(hover.id, 'hov' + (editor.toolDef?.deletes ? ' del' : ''));
   }
   if (gesture?.polygon) out.push(`<polygon class="band" points="${gesture.polygon.map(p => p.x + ',' + p.y).join(' ')}" ${thin}/>`);
+  const guide = gesture?.guide; // faintly, the circle or line an end slides along
+  if (guide?.r) out.push(`<circle class="guide" cx="${guide.cx}" cy="${guide.cy}" r="${guide.r}" stroke-width="${1 / k}" stroke-dasharray="${4 / k} ${3 / k}"/>`);
+  else if (guide) { const dx = guide.x2 - guide.x1, dy = guide.y2 - guide.y1, l = Math.hypot(dx, dy) || 1, e = 4000 / k; out.push(`<line class="guide" x1="${guide.x1 - dx / l * e}" y1="${guide.y1 - dy / l * e}" x2="${guide.x2 + dx / l * e}" y2="${guide.y2 + dy / l * e}" stroke-width="${1 / k}" stroke-dasharray="${4 / k} ${3 / k}"/>`); }
+  for (const s of gesture?.snapMarks || []) out.push(`<rect class="snap" x="${s.x - 4 / k}" y="${s.y - 4 / k}" width="${8 / k}" height="${8 / k}" transform="rotate(45 ${s.x} ${s.y})" stroke-width="${1.2 / k}"/>`);
   if (gesture?.note) out.push(`<text class="note" x="${gesture.now.x + 12 / k}" y="${gesture.now.y - 10 / k}" font-size="${12 / k}">${gesture.note}</text>`);
   return out.join('');
 }

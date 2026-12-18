@@ -44,6 +44,7 @@ export default {
     'Shift+ArrowDown': 'edit.nudge 0 10',
 
     'Ctrl+K': 'structure.clean',
+    'Ctrl+R': 'arrange.rotateBy',
     'Ctrl+J': 'structure.join',
     'Ctrl+Plus': 'view.zoomIn',
     'Ctrl+=': 'view.zoomIn',
@@ -99,6 +100,7 @@ export default {
     'H': 'bond.set hash',
     'B': 'bond.set bold',
     'D': 'bond.set dash',
+    '.': 'bond.set dot',
     'Y': 'bond.set wavy',
     '5': 'ring.attach 5',
     '6': 'ring.attach 6',

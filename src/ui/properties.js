@@ -1,5 +1,5 @@
 // The pane on the right: settings of whatever is selected, then formula and mass.
-import { setAtomText, atomText, adjacency, setBond, ringsWithin, ringFill, analyse, problems } from '../core/model.js';
+import { setAtomText, atomText, adjacency, setBond, ringsWithin, ringFill, analyse, problems, problemOf, fontProblems } from '../core/model.js';
 import { hill, hillText } from '../core/chem.js';
 import { chargeOf } from '../core/render.js';
 import { arrowKind, setArrowKind, ARROW_KINDS, reverseArrow } from '../core/arrow.js';
@@ -29,6 +29,7 @@ export function drawPane(app) {
   if (atoms.length === 1 && !bonds.length && !objects.length) top = atomFields(app, atoms[0]);
   else if (bonds.length && !atoms.length && !objects.length) top = bondFields(app, bonds);
   else if (objects.length === 1 && !atoms.length) top = objectFields(app, objects[0]);
+  else if (editor.selected('rings').length && !atoms.length && !bonds.length && !objects.length) top = markFields(app, editor.selected('rings'));
   else if (editor.sel.size) top = mixedFields(app, atoms, bonds, objects);
   $('#pane').replaceChildren(...top, ...highlightFields(app), ...analysis(app));
 }
@@ -51,6 +52,11 @@ function atomFields(app, atom) {
     type: 'text', value: atomText(atom, adjacency(editor.doc)[atom.id]), placeholder: 'C',
     onchange: e => editor.change(doc => setAtomText(doc, atom.id, e.target.value)),
   }))];
+  const problem = problemOf(atom, adjacency(editor.doc)[atom.id]);
+  if (problem) {
+    out.push(h('p', { className: 'flag', textContent: problem.text }));
+    if (problem.fix) out.push(h('button', { className: 'btn', textContent: `Write ${problem.fix}`, onclick: () => editor.change(doc => setAtomText(doc, atom.id, problem.fix)) }));
+  }
   if (atom.label) {
     const known = getAbbreviation(atom.label);
     if (known) out.push(h('p', { className: 'note-text', textContent: known.title }));
@@ -60,6 +66,9 @@ function atomFields(app, atom) {
       field('Charge', numberField(atom.charge, v => editor.change(doc => setCharge(doc.atoms[atom.id], v)), { min: -4, max: 8 })),
       field('Hydrogens', selectField([['auto', 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, n])], atom.h ?? 'auto', v => set('h', v === 'auto' ? null : +v))),
       field('Isotope', numberField(atom.isotope || '', v => set('isotope', v), { max: 300 })));
+    if (atom.isotope) out.push(field('In brackets', checkbox(atom.brackets, v => set('brackets', v))));
+    out.push(field('Oxidation no.', h('input', { type: 'text', value: atom.ox || '', placeholder: 'IV', onchange: e => { const v = e.target.value.trim().toUpperCase().replace('-', '−'); set('ox', /^−?([IVX]{1,6}|0)$/.test(v) ? v : null); } })));
+    if (atom.el === 'C') out.push(field('Show as', selectField([['auto', 'Automatic'], ['c', 'C'], ['dot', 'Dot'], ['hide', 'Corner']], atom.show === true ? 'c' : atom.show || 'auto', v => set('show', { auto: false, c: true, dot: 'dot', hide: 'hide' }[v]))));
   }
   if (chargeOf(atom)) out.push(field('Circled', checkbox(atom.circled, v => set('circled', v))));
   out.push(
@@ -89,6 +98,18 @@ function bondFields(app, bonds) {
     out.push(h('button', { className: 'btn', textContent: 'Reverse direction', onclick: () => each(b => { [b.a, b.b] = [b.b, b.a]; }) }));
   }
   out.push(inkField(app, first.color));
+  return out;
+}
+
+/** Ring circles and delocalized curves selected on their own. */
+function markFields(app, marks) {
+  const { editor } = app, each = fn => editor.change(doc => marks.forEach(r => fn(doc.rings[r.id])));
+  const open = marks.every(r => r.open);
+  const out = [heading(marks.length > 1 ? count(marks.length, 'delocalization') : open ? 'Delocalized curve' : 'Aromatic circle')];
+  out.push(field('Line', selectField([['', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']], shared(marks, r => r.line || '') ?? '', v => each(r => { if (v) r.line = v; else delete r.line; }))));
+  if (open) out.push(field('Side', selectField([['', 'Automatic'], ['flip', 'Other side']], shared(marks, r => r.flip ? 'flip' : '') ?? '', v => each(r => { if (v) r.flip = true; else delete r.flip; }))));
+  out.push(field('Colour', colorField(shared(marks, r => r.ink || '#000000'), c => app.run('style.color', c))));
+  out.push(h('button', { className: 'btn', textContent: 'Delete', onclick: () => app.run('edit.delete') }));
   return out;
 }
 
@@ -176,7 +197,14 @@ function analysis({ editor }) {
   out.push(h('dl', { className: 'dl', html: rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('') }));
 
   if (result.unknown.length) out.push(h('p', { className: 'flag', textContent: `Not counted: ${[...new Set(result.unknown)].join(', ')}` }));
+  const fonts = fontProblems(editor.doc);
+  if (fonts.odd.length) {
+    out.push(h('p', { className: 'flag', textContent: `${fonts.odd.length === 1 ? '1 caption is' : fonts.odd.length + ' captions are'} in another font or size than the rest (${fonts.font}, ${fonts.size ?? editor.doc.style.fontSize} pt). IUPAC GR-0.3: one font, and as few sizes as possible.` }));
+    out.push(h('div', { className: 'row' },
+      h('button', { className: 'btn', textContent: `Use ${fonts.font}${fonts.size ? ', ' + fonts.size + ' pt' : ''}`, onclick: () => editor.change(doc => fonts.odd.forEach(id => { const o = doc.objects[id]; o.font = fonts.font; if (fonts.size && (!o.on || o.compound)) o.size = fonts.size; })) }),
+      h('button', { className: 'btn', textContent: 'Ignore', onclick: () => editor.change(doc => fonts.odd.forEach(id => { doc.objects[id].quiet = true; })) })));
+  }
   const bad = problems(editor.doc).length;
-  if (bad) out.push(h('p', { className: 'flag', textContent: bad === 1 ? '1 atom has too many bonds or a label ScienceVG can’t read.' : `${bad} atoms have too many bonds or labels ScienceVG can’t read.` }));
+  if (bad) out.push(h('p', { className: 'flag', textContent: (bad === 1 ? '1 atom needs' : `${bad} atoms need`) + ' a look: too many bonds, a label ScienceVG can’t read, or a numbered R written low. Select one to see what is wrong.' }));
   return out;
 }

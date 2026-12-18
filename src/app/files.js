@@ -8,6 +8,8 @@ import { bounds, layoutText } from '../core/render.js';
 import { storage } from './storage.js';
 import { isMolfile } from '../../importers/molfile.js';
 import { chemDrawInRTF } from '../core/ole.js';
+import { insertPicture } from './picture.js';
+import { chemicalPart } from '../core/descriptors.js';
 
 const FOREIGN = 'What was copied cannot be edited here: the browser only gets a picture, or nothing. Copy ChemDraw drawings from Word, or in ChemDraw use Edit > Copy As > CDXML Text.';
 const RECOVERY = 'sciencevg.recovery', CLIPBOARD = 'sciencevg.clipboard', COPY_AS = 'sciencevg.copyAs';
@@ -40,6 +42,9 @@ export class Files extends EventTarget {
       timer = setTimeout(() => this.remember(), 400);
     });
     addEventListener('pagehide', () => this.remember());
+    // backups every few minutes, when the settings ask for them and the drawing changed
+    this.backedUp = null;
+    setInterval(() => this.autoBackup(), 30000);
     addEventListener('beforeunload', e => { if (this.dirty || this.tabs.some((t, i) => i !== this.current && t.dirty)) e.preventDefault(); });
     document.addEventListener('copy', e => this.onCopy(e, false));
     document.addEventListener('cut', e => this.onCopy(e, true));
@@ -80,7 +85,7 @@ export class Files extends EventTarget {
     this.switchTo(i);
     if (!await this.mayDiscard()) return false;
     this.tabs.splice(this.current, 1);
-    if (!this.tabs.length) { this.tabs = [{}]; this.current = 0; this.show(newDoc(), this.freeName()); return true; }
+    if (!this.tabs.length) { this.tabs = [{}]; this.current = 0; this.show(this.app.settings.newDoc(), this.freeName()); return true; }
     this.current = Math.min(this.current, this.tabs.length - 1);
     const t = this.tabs[this.current];
     Object.assign(this, { name: t.name, handle: t.handle, dirty: t.dirty });
@@ -99,13 +104,35 @@ export class Files extends EventTarget {
     return 'Drawing' + n;
   }
 
-  /* =================== crash recovery =================== */
+  /* =================== crash recovery and backups =================== */
+  /** Keep a copy of the current drawing among the backups in this browser. */
+  backup() {
+    const ok = this.app.settings.addBackup(this.name, JSON.parse(JSON.stringify(this.editor.doc)));
+    this.backedUp = { doc: this.editor.doc, time: Date.now() };
+    return ok;
+  }
+  autoBackup() {
+    const { every } = this.app.settings.get('backup');
+    if (!every || !this.dirty) return;
+    if (this.backedUp && (this.backedUp.doc === this.editor.doc || Date.now() - this.backedUp.time < every * 60000)) return;
+    this.backup();
+  }
+  /** Open a backup as a new drawing. */
+  restoreBackup(b) {
+    this.newTab();
+    const time = new Date(b.time).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+    this.show(normalize(b.doc), `${b.name} (backup ${time})`);
+    this.setDirty(true);
+    restoreImages(JSON.stringify(b.doc)).then(count => count && this.editor.render());
+  }
   remember() {
+    if (!this.app.settings.get('backup').recovery) { storage.set(RECOVERY, 'null'); return; }
     const tabs = this.tabs.map((t, i) => i === this.current ? { name: this.name, dirty: this.dirty, doc: this.editor.doc } : { name: t.name, dirty: t.dirty, doc: t.view.doc });
     storage.setJSON(RECOVERY, { tabs, current: this.current });
   }
   /** Bring back the drawings that were open when the window closed. */
   recover() {
+    if (!this.app.settings.get('backup').recovery) return false;
     try {
       const last = JSON.parse(stored(RECOVERY));
       if (!last) return false;
@@ -139,11 +166,11 @@ export class Files extends EventTarget {
     const answer = await this.app.ui.confirm(`Save changes to ${this.name}?`, 'Your changes will be lost if you don’t save them.', [['save', 'Save', true], ['drop', 'Don’t save'], ['cancel', 'Cancel']]);
     return answer === 'drop' || (answer === 'save' && await this.save());
   }
-  /** A new drawing in a new tab. */
+  /** A new drawing in a new tab: in a style and page size, or else as the settings say. */
   async create(preset, page) {
     const replace = this.untouched();
     this.newTab();
-    this.show(newDoc(preset, page), replace ? this.name : this.freeName());
+    this.show(preset ? newDoc(preset, page) : this.app.settings.newDoc(), replace ? this.name : this.freeName());
     return true;
   }
   async open() {
@@ -273,7 +300,22 @@ export class Files extends EventTarget {
    * png (a picture), chemdraw (CDXML text, which ChemDraw turns into editable structures on paste) or svg (its code).
    * ScienceVG keeps its own editable copy as well, so pasting here still works.
    */
+  /** Copy a description of the selected structures, or of all of them, such as SMILES. `id` is a registered descriptor. */
+  async copyDescriptor(id) {
+    const d = this.app.registry.descriptors.get(id), { editor } = this;
+    if (!d) return;
+    const found = chemicalPart(editor.doc, editor.sel.size ? editor.full() : null);
+    if (found.error) return this.toast(found.error);
+    let text;
+    try { text = await d.text(this.app, found.part); } catch (e) { return this.toast(e.message || `The ${d.name} could not be made.`); }
+    if (!text) return this.toast(`There is no ${d.name} for this drawing.`);
+    try {
+      await navigator.clipboard.writeText(text);
+      this.toast(`Copied the ${d.name}: ${text.length > 80 ? text.slice(0, 77) + '…' : text.split('\n')[0]}`);
+    } catch { this.toast('The browser blocked the system clipboard. Allow this page to use it and try again.'); }
+  }
   async copyAs(kind) {
+    if (this.app.registry.descriptors.has(kind)) return this.copyDescriptor(kind);
     const { editor } = this, ids = editor.sel.size ? editor.full() : new Set([...Object.keys(editor.doc.atoms), ...Object.keys(editor.doc.bonds), ...Object.keys(editor.doc.objects)]);
     if (!ids.size) return this.toast('There is nothing to copy yet.');
     const part = this.clip = extract(editor.doc, ids);
@@ -379,7 +421,8 @@ export class Files extends EventTarget {
       // the picture our own copy put there: paste the editable copy kept with it
       const size = await sizeOf(picture);
       if (size && this.picture && size.w === this.picture.w && size.h === this.picture.h) return this.pasteCopy();
-      return this.toast(FOREIGN);
+      await insertPicture(this.app, picture); // a picture from another program: insert it as a picture
+      return this.toast('Pasted as a picture. Select it for the Picture tab. Structures copied as pictures cannot be edited as chemistry.');
     }
     if (items) return items.length ? this.toast(FOREIGN) : this.toast('The clipboard is empty.');
     if (!items && !stored(CLIPBOARD) && !this.clip) return this.toast('There is nothing to paste yet. To paste from other programs, use Ctrl+V.');

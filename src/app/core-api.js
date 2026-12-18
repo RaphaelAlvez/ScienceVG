@@ -9,5 +9,6 @@ import * as abbreviations from '../core/abbreviations.js';
 import * as caption from '../core/caption.js';
 import * as path from '../core/path.js';
 import * as svg from '../core/svgfile.js';
+import * as descriptors from '../core/descriptors.js';
 
-export const core = { model, edit, arrow, caption, path, chem, render, smiles, abbreviations, svg };
+export const core = { model, edit, arrow, caption, path, chem, render, smiles, abbreviations, svg, descriptors };

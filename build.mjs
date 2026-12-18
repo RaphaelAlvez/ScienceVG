@@ -1,8 +1,9 @@
-// Builds ScienceVG.html: one self-contained file that opens with a double-click.
+// Builds ScienceVG.html: one self-contained file that opens with a double-click; and site/, the website, which is that
+// file as index.html with what makes it installable as an app (web/: manifest, icons, offline service worker).
 //   node build.mjs           build once
 //   node build.mjs --serve   build on every reload, at http://localhost:5178
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { generateContents } from './src/generate-contents.mjs';
@@ -18,6 +19,9 @@ export async function bundle() {
     .replace('/*CSS*/', () => readFileSync('src/ui/style.css', 'utf8'))
     .replace('/*JS*/', () => code);
   writeFileSync(OUTPUT, html);
+  mkdirSync('site', { recursive: true });
+  cpSync('web', 'site', { recursive: true });
+  writeFileSync('site/index.html', html);
   return html;
 }
 
@@ -27,6 +31,12 @@ console.log(`Built ${OUTPUT}`);
 if (process.argv.includes('--serve')) {
   createServer(async (request, response) => {
     try {
+      const name = decodeURIComponent(new URL(request.url, 'http://x').pathname.slice(1));
+      const types = { webmanifest: 'application/manifest+json', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png' };
+      if (/^[\w.-]+$/.test(name) && name !== 'index.html' && existsSync('web/' + name)) { // the files of the website
+        response.writeHead(200, { 'content-type': types[name.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-store' });
+        return response.end(readFileSync('web/' + name));
+      }
       const html = await bundle();
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       response.end(html);

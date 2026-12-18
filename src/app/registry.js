@@ -9,6 +9,9 @@ export class Registry extends EventTarget {
   commands = new Map();   // id -> { id, name, icon, run }
   importers = new Map();  // id -> { id, name, extensions, read }
   exporters = new Map();  // id -> { id, name, extension, write }
+  rules = new Map();      // id -> { id, fix(doc, before) } run after every edit, in the same undo step
+  tabs = new Map();       // id -> { id, name, when(app), groups } ribbon tabs that show while something is selected
+  descriptors = new Map(); // id -> { id, name, text(app, part) } text such as SMILES, offered in the Copy as menu
   shortcuts = { always: new Map(), onAtoms: new Map(), onBonds: new Map(), onCanvas: new Map() };
 
   /** The `add...` functions for one contributor. `source` is remembered so a plugin can be removed again. */
@@ -28,6 +31,15 @@ export class Registry extends EventTarget {
       addCommand: def => put('commands', def, ['name', 'run']),
       addImporter: def => put('importers', def, ['name', 'extensions', 'read']),
       addExporter: def => put('exporters', def, ['name', 'extension', 'write']),
+      /** Text that describes the selected structures, such as SMILES. text(app, part) gets the structures with groups drawn out. */
+      addDescriptor: def => put('descriptors', def, ['name', 'text']),
+      /**
+       * A ribbon tab that shows only while `when(app)` is true, such as when a plate is selected.
+       * groups: [{ title, items: ['command.id', { id: 'tool.id', look: 'big' }] }]
+       */
+      addTab: def => put('tabs', def, ['name', 'when', 'groups']),
+      /** A rule that tidies the drawing after every edit and while dragging: fix(doc, before) changes doc in place. */
+      addRule: def => put('rules', def, ['fix']),
       addAbbreviation: def => { addAbbreviation(def, source); this.changed(); },
       /** Example: addShortcut('Ctrl+Shift+N', 'number.atoms') or addShortcut('Z', 'atom.label Zn', 'onAtoms') */
       addShortcut: (keys, action, where = 'always') => {
@@ -41,7 +53,7 @@ export class Registry extends EventTarget {
   }
   /** Forget everything one plugin added. Abbreviations stay until the next start, so open drawings keep reading. */
   remove(source) {
-    for (const map of [this.tools, this.buttons, this.commands, this.importers, this.exporters, ...Object.values(this.shortcuts)]) {
+    for (const map of [this.tools, this.buttons, this.commands, this.importers, this.exporters, this.tabs, this.rules, this.descriptors, ...Object.values(this.shortcuts)]) {
       for (const [key, value] of map) if (value.source === source) map.delete(key);
     }
     this.changed();

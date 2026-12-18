@@ -32,9 +32,29 @@ export function textWidth(t, size, font = 'Arial', bold, italic) {
 /* ---------- atom labels ---------- */
 /** Plain carbons inside a chain are drawn as corners, without a label. */
 export function labelVisible(doc, a, nbrs) {
-  if (a.attach) return false; // an attachment point is drawn as a wavy line instead
-  return a.el !== 'C' || !!a.label || a.show || !!a.isotope || !nbrs.length || (doc.style.showTerminalC && nbrs.length === 1);
+  if (a.attach || a.centre) return false; // an attachment point is drawn as a wavy line instead; a centre is not drawn
+  if (a.el !== 'C' || a.label || a.isotope || a.ox || !nbrs.length) return true;
+  if (a.show === 'dot' || a.show === 'hide') return false;
+  return a.show === true || (mustShowC(doc, a, nbrs) && doc.style.linearC !== 'dot') || (doc.style.showTerminalC && nbrs.length === 1);
 }
+
+/**
+ * Carbons that a corner cannot show (GR-2.1.2): the middle of C=C=C or O=C=O, where the bonds run straight on,
+ * and the two carbons of ethane drawn as one bond.
+ */
+export function mustShowC(doc, a, nbrs) {
+  if (a.el !== 'C' || a.label || a.show === 'hide') return false;
+  if (nbrs.length === 1) {
+    const o = nbrs[0].o;
+    return o.el === 'C' && !o.label && !o.centre && nbrs[0].b.order === 1 && Object.values(doc.bonds).filter(b => b.a === o.id || b.b === o.id).length === 1;
+  }
+  if (nbrs.length !== 2) return false;
+  const [p, q] = nbrs, u = [p.o.x - a.x, p.o.y - a.y], v = [q.o.x - a.x, q.o.y - a.y];
+  const straight = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1) < -0.985;
+  return straight && p.b.order + q.b.order >= 4;
+}
+/** Is this carbon drawn as a dot? */
+export const carbonDot = (doc, a, nbrs) => a.el === 'C' && !a.label && !a.centre && nbrs.length > 0 && (a.show === 'dot' || (doc.style.linearC === 'dot' && a.show !== true && mustShowC(doc, a, nbrs)));
 
 /** Where the hydrogens go: on the side with no bonds. */
 function labelSide(a, nbrs) {
@@ -65,22 +85,35 @@ const chargeText = q => (Math.abs(q) > 1 ? Math.abs(q) : '') + (q > 0 ? '+' : '�
 export function layoutLabel(doc, a, nbrs) {
   if (!labelVisible(doc, a, nbrs)) return null;
   const { fontSize: fs, font } = doc.style, side = labelSide(a, nbrs), runs = [];
-  let line = [], stack = null;
+  let line = [], stack = null, letters = 0;
+  const pins = nbrs.map(n => n.b.pin?.[a.id]).filter(i => i !== undefined);
   if (a.label) {
     const p = parseLabel(a.label);
-    let units = orientUnits(p.units);
-    const left = side === 'left' && p.ok;
-    if (left) units = [...units].reverse();
-    units.forEach((u, i) => {
-      const r = unitRuns(u);
-      if (i === (left ? units.length - 1 : 0)) r[0].anchor = left ? 'last' : 'first';
-      line.push(...r);
-    });
-    if (p.charge && !a.circled) line.push({ t: chargeText(p.charge), k: 'sup' });
+    if (!p.ok || pins.length) { // as typed: a name ScienceVG cannot read, or one with bonds at chosen letters
+      line = p.ok ? p.units.flatMap(unitRuns) : [{ t: p.core }];
+      letters = line.reduce((n, r) => n + r.t.length, 0);
+      if (side === 'left' && !pins.length) line.at(-1).anchor = 'last'; // at the left end of a bond, it ends at the bond
+      else line[0].anchor = 'first';
+    } else {
+      let units = orientUnits(p.units);
+      const left = side === 'left';
+      if (left) units = [...units].reverse();
+      if ((side === 'up' || side === 'down') && units.length > 1 && nbrs.length >= 2) { // two lines (GR-2.1.7)
+        line = unitRuns(units[0]);
+        line[0].anchor = 'first';
+        stack = units.slice(1).flatMap(unitRuns);
+      } else units.forEach((u, i) => {
+        const r = unitRuns(u);
+        if (i === (left ? units.length - 1 : 0)) r[0].anchor = left ? 'last' : 'first';
+        line.push(...r);
+      });
+    }
+    if (p.charge && !a.circled && !a.qFree) line.push({ t: chargeText(p.charge), k: 'sup', charge: true });
   } else {
     const h = hCount(a, nbrs), H = h ? [{ t: 'H' }, ...(h > 1 ? [{ t: String(h), k: 'sub' }] : [])] : [];
-    const core = [...(a.isotope ? [{ t: String(a.isotope), k: 'sup' }] : []), { t: a.el, anchor: side === 'left' ? 'last' : 'first' }];
-    const q = a.charge && !a.circled ? [{ t: chargeText(a.charge), k: 'sup' }] : [];
+    const symbol = [...(a.isotope ? [{ t: String(a.isotope), k: 'sup' }] : []), { t: a.el, anchor: side === 'left' ? 'last' : 'first' }, ...(a.ox ? [{ t: a.ox, k: 'sup' }] : [])];
+    const core = a.brackets && a.isotope ? [{ t: '[' }, ...symbol, { t: ']' }] : symbol;
+    const q = a.charge && !a.circled && !a.qFree ? [{ t: chargeText(a.charge), k: 'sup', charge: true }] : [];
     if (side === 'left') line = [...H, ...core, ...q];
     else if (side === 'right' || !h) line = [...core, ...H, ...q];
     else {
@@ -92,7 +125,7 @@ export function layoutLabel(doc, a, nbrs) {
     let x = x0;
     for (const r of list) {
       const size = r.k ? fs * 0.72 : fs, y = base + (r.k === 'sub' ? fs * 0.2 : r.k === 'sup' ? -fs * 0.36 : 0), w = textWidth(r.t, size, font);
-      runs.push({ t: r.t, k: r.k, x, y, size, w, box: [x, y - size * CAP, x + w, y] });
+      runs.push({ t: r.t, k: r.k, charge: r.charge, x, y, size, w, box: [x, y - size * CAP, x + w, y] });
       x += w;
     }
   };
@@ -107,8 +140,19 @@ export function layoutLabel(doc, a, nbrs) {
   }
   const base = a.y + fs * CAP / 2;
   place(line, a.x - ax, base);
-  if (stack) place(stack, a.x - textWidth('H', fs, font) / 2, base + (side === 'down' ? 1 : -1) * fs * 0.86);
-  return { runs, side, boxes: runs.map(r => r.box) };
+  const first = runs.length;
+  if (stack) {
+    const head = line.find(r => r.anchor), w0 = textWidth(head.t[0], fs, font);
+    place(stack, a.x - w0 / 2, base + (side === 'down' ? 1 : -1) * fs * 0.86);
+  }
+  // the middle of each letter, for bonds that start at a chosen letter
+  const centres = [];
+  for (const r of runs.slice(0, first)) {
+    if (centres.length >= letters) break;
+    let x = r.x;
+    for (const ch of r.t) { const w = textWidth(ch, r.size, font); centres.push({ x: x + w / 2, y: r.y - r.size * CAP / 2 }); x += w; }
+  }
+  return { runs, side, boxes: runs.map(r => r.box), letters: centres.slice(0, letters) };
 }
 
 /** Distance along the ray p + t·u at which it leaves a label. */
@@ -141,7 +185,12 @@ const cross = (ux, uy, p, q) => ux * (q.y - p.y) - uy * (q.x - p.x); // >0 on th
 export function doubleSide(b, doc, adj) {
   if (b.pos) return b.pos;
   const A = doc.atoms[b.a], B = doc.atoms[b.b], ux = B.x - A.x, uy = B.y - A.y;
-  const ring = shortestPath(adj, b.a, b.b, b.id);
+  let ring = shortestPath(adj, b.a, b.b, b.id);
+  if (ring && adj[b.a].length > 2 && adj[b.b].length > 2) { // a bond two rings share: the second line goes into the ring with more double bonds (GR-4.4)
+    const doubles = r => r.reduce((s, id, i) => s + (i && adj[id].find(n => n.o.id === r[i - 1])?.b.order === 2 ? 1 : 0), 0);
+    const rings = adj[b.a].filter(n => n.b !== b).map(n => shortestPath(adj, n.o.id, b.b, b.id, b.a)).filter(p => p && p.length < 8).map(p => [b.a, ...p]);
+    if (rings.length > 1) ring = rings.sort((p, q) => doubles(q) / q.length - doubles(p) / p.length || p.length - q.length)[0];
+  }
   if (ring) {
     const c = ring.reduce((s, i) => ({ x: s.x + doc.atoms[i].x / ring.length, y: s.y + doc.atoms[i].y / ring.length }), { x: 0, y: 0 });
     return cross(ux, uy, A, c) > 0 ? 'r' : 'l';
@@ -155,9 +204,34 @@ export function doubleSide(b, doc, adj) {
   return s < 0 ? 'l' : 'r';
 }
 
+/**
+ * The letter of an atom label at a point, when it is not the letter bonds go to anyway: { atom, index, x, y } or null.
+ * Bonds can start at such a letter, as in -Linker- with its bonds at L and r.
+ */
+export function letterAt(doc, p, adj = adjacency(doc)) {
+  const fs = doc.style.fontSize;
+  for (const a of Object.values(doc.atoms)) {
+    if (!a.label) continue;
+    const l = layoutLabel(doc, a, adj[a.id]);
+    if (!l || l.letters.length < 2) continue;
+    const i = l.letters.findIndex(c => Math.abs(c.x - p.x) < fs * 0.34 && Math.abs(c.y - p.y) < fs * 0.5);
+    if (i < 0) continue;
+    const c = l.letters[i];
+    if (Math.hypot(c.x - a.x, c.y - a.y) < fs * 0.3) return null; // the usual letter
+    return { atom: a.id, index: i, x: c.x, y: c.y, last: i === l.letters.length - 1 };
+  }
+  return null;
+}
+
+/** Where a bond ends at an atom: the atom, or the letter of its label the bond is pinned to. */
+export function bondEnd(doc, b, id, labels) {
+  const a = doc.atoms[id], i = b.pin?.[id], c = i !== undefined && labels?.[id]?.letters?.[Math.min(i, labels[id].letters.length - 1)];
+  return c ? { id, x: c.x, y: c.y } : a;
+}
+
 /** The lines and shapes that make up one bond, cut short where they meet a label. */
-function bondParts(doc, b, adj, labels) {
-  const st = doc.style, A = doc.atoms[b.a], B = doc.atoms[b.b], L = Math.hypot(B.x - A.x, B.y - A.y);
+function bondParts(doc, b, adj, labels, flat) {
+  const st = doc.style, A = bondEnd(doc, b, b.a, labels), B = bondEnd(doc, b, b.b, labels), L = Math.hypot(B.x - A.x, B.y - A.y);
   if (L < 0.01) return [];
   const u = { x: (B.x - A.x) / L, y: (B.y - A.y) / L }, n = { x: -u.y, y: u.x };
   const at = (t, o = 0) => ({ x: A.x + u.x * t + n.x * o, y: A.y + u.y * t + n.y * o });
@@ -184,9 +258,10 @@ function bondParts(doc, b, adj, labels) {
   const t0 = trim(0, 0), t1 = L - trim(1, 0), sep = L * st.bondSpacing / 100 * Math.min(1, st.bondLength / L * 1.2);
   const dashes = [st.hashSpacing, st.hashSpacing * 0.9].map(n2).join(' ');
 
+  const dots = `0 ${n2(Math.max(st.hashSpacing * 0.9, st.lineWidth * 3))}`; // round dots: dashes of no length (GR-1.8)
   if (b.order === 3) return [line(), line(sep), line(-sep)];
-  if (b.order === 2) {
-    const side = doubleSide(b, doc, adj), d2 = b.type === 'dash' ? dashes : null;
+  if (b.order === 2 && !flat?.has(b.id)) {
+    const side = doubleSide(b, doc, adj), d2 = b.type === 'dash' ? dashes : b.type === 'dot' ? dots : null;
     if (b.type === 'cross') {
       const h = sep / 2;
       return [{ d: `M${s(at(t0, h))}L${s(at(t1, -h))}`, w: st.lineWidth }, { d: `M${s(at(t0, -h))}L${s(at(t1, h))}`, w: st.lineWidth }];
@@ -227,6 +302,7 @@ function bondParts(doc, b, adj, labels) {
     }
     case 'bold': return [{ d: `M${s(at(t0))}L${s(at(t1))}`, w: st.boldWidth, butt: !!(labels[b.a] || labels[b.b]) }];
     case 'dash': return [{ d: `M${s(at(t0))}L${s(at(t1))}`, w: st.lineWidth, dash: dashes }];
+    case 'dot': return [{ d: `M${s(at(t0 + st.lineWidth))}L${s(at(t1))}`, w: st.lineWidth * 1.7, dash: dots, round: true }];
     case 'wavy': {
       const k = Math.max(3, Math.round((t1 - t0) / (st.hashSpacing * 0.8))), step = (t1 - t0) / k;
       let d = `M${s(at(t0))}`;
@@ -244,25 +320,153 @@ function bondParts(doc, b, adj, labels) {
   }
 }
 
+/* ---------- bonds that cross ---------- */
+/**
+ * Bonds drawn over others: a bond later in doc.bonds lies on top of an earlier one it crosses, which gets a gap there.
+ * Returns a Map from the id of each covered bond to the bonds over it.
+ */
+export function crossings(doc) {
+  const list = Object.values(doc.bonds).map(b => ({ b, A: doc.atoms[b.a], B: doc.atoms[b.b] })).filter(s => s.A && s.B && !s.A.centre && !s.B.centre), out = new Map(); // bonds into a ring's middle cross it on purpose
+  for (const s of list) s.box = [Math.min(s.A.x, s.B.x), Math.min(s.A.y, s.B.y), Math.max(s.A.x, s.B.x), Math.max(s.A.y, s.B.y)];
+  const side = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const p = list[i], q = list[j];
+    if (p.box[0] > q.box[2] || q.box[0] > p.box[2] || p.box[1] > q.box[3] || q.box[1] > p.box[3]) continue;
+    if (p.b.a === q.b.a || p.b.a === q.b.b || p.b.b === q.b.a || p.b.b === q.b.b) continue;
+    const lp = Math.hypot(p.B.x - p.A.x, p.B.y - p.A.y), lq = Math.hypot(q.B.x - q.A.x, q.B.y - q.A.y), e = 1e-3;
+    const d1 = side(p.A, p.B, q.A) / lp, d2 = side(p.A, p.B, q.B) / lp, d3 = side(q.A, q.B, p.A) / lq, d4 = side(q.A, q.B, p.B) / lq;
+    if (d1 * d2 < -e && d3 * d4 < -e) (out.get(p.b.id) || out.set(p.b.id, []).get(p.b.id)).push(q.b);
+  }
+  return out;
+}
+
+const SEGMENTS = /^(M-?[\d.]+ -?[\d.]+L-?[\d.]+ -?[\d.]+)+$/;
+const segmentsOf = d => [...d.matchAll(/M(-?[\d.]+) (-?[\d.]+)L(-?[\d.]+) (-?[\d.]+)/g)].map(m => [{ x: +m[1], y: +m[2] }, { x: +m[3], y: +m[4] }]);
+
+/** The bands a bond on top covers: [{ P, Q, hw }], from its drawn lines and a margin around them. */
+function bandsOf(doc, parts) {
+  const out = [], margin = doc.style.margin;
+  for (const p of parts) {
+    if (!p.fill && SEGMENTS.test(p.d)) for (const [P, Q] of segmentsOf(p.d)) out.push({ P, Q, hw: p.w / 2 + margin });
+    else { // a wedge or a wavy line: cover the points of its outline
+      const pts = [...p.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: +m[1], y: +m[2] }));
+      if (pts.length < 2) continue;
+      const [P, Q] = pts.reduce((best, a) => pts.reduce((bb, c) => (Math.hypot(c.x - a.x, c.y - a.y) > Math.hypot(bb[1].x - bb[0].x, bb[1].y - bb[0].y) ? [a, c] : bb), best), [pts[0], pts[1]]);
+      const len = Math.hypot(Q.x - P.x, Q.y - P.y) || 1, wide = Math.max(...pts.map(r => Math.abs((r.x - P.x) * (Q.y - P.y) - (r.y - P.y) * (Q.x - P.x)) / len));
+      out.push({ P, Q, hw: wide / 2 + (p.w || 0) / 2 + margin, mid: true });
+    }
+  }
+  return out;
+}
+
+/** The part of segment S0→S1 inside a band, as [t0, t1] along the segment, or null. */
+function insideBand(S0, S1, { P, Q, hw }) {
+  const len = Math.hypot(Q.x - P.x, Q.y - P.y);
+  if (len < 1e-6) return null;
+  const e = { x: (Q.x - P.x) / len, y: (Q.y - P.y) / len }, m = { x: -e.y, y: e.x };
+  const d0 = (S0.x - P.x) * m.x + (S0.y - P.y) * m.y, d1 = (S1.x - P.x) * m.x + (S1.y - P.y) * m.y;
+  if (Math.abs(d1 - d0) < 1e-9) return null; // parallel
+  let ta = (-hw - d0) / (d1 - d0), tb = (hw - d0) / (d1 - d0);
+  if (ta > tb) [ta, tb] = [tb, ta];
+  ta = Math.max(0, ta); tb = Math.min(1, tb);
+  if (tb <= ta) return null;
+  const t = (ta + tb) / 2, along = (S0.x + (S1.x - S0.x) * t - P.x) * e.x + (S0.y + (S1.y - S0.y) * t - P.y) * e.y;
+  return along > -hw && along < len + hw ? [ta, tb] : null;
+}
+
+/** A bond's parts with gaps where the bands of the bonds over it cross. Straight lines are cut; other shapes get a clip. */
+function withGaps(doc, id, parts, bands) {
+  const cut = [], clip = [];
+  for (const p of parts) {
+    if (p.fill || !SEGMENTS.test(p.d)) { clip.push(p); continue; }
+    let d = '';
+    for (const [S0, S1] of segmentsOf(p.d)) {
+      const holes = bands.map(band => insideBand(S0, S1, band)).filter(Boolean).sort((a, b) => a[0] - b[0]);
+      let t = 0;
+      const at = f => `${n2(S0.x + (S1.x - S0.x) * f)} ${n2(S0.y + (S1.y - S0.y) * f)}`;
+      for (const [a, b] of holes) { if (a > t) d += `M${at(t)}L${at(a)}`; t = Math.max(t, b); }
+      if (t < 1) d += `M${at(t)}L${at(1)}`;
+    }
+    if (d) cut.push({ ...p, d });
+  }
+  if (!clip.length) return { parts: cut, defs: '' };
+  // Everything around the bond, minus the bands (even-odd), clips the shapes that cannot be cut.
+  const pts = clip.flatMap(p => [...p.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: +m[1], y: +m[2] })));
+  const x0 = Math.min(...pts.map(p => p.x)) - 20, y0 = Math.min(...pts.map(p => p.y)) - 20, x1 = Math.max(...pts.map(p => p.x)) + 20, y1 = Math.max(...pts.map(p => p.y)) + 20;
+  const band = ({ P, Q, hw }) => {
+    const len = Math.hypot(Q.x - P.x, Q.y - P.y) || 1, e = { x: (Q.x - P.x) / len * hw, y: (Q.y - P.y) / len * hw }, m = { x: -e.y, y: e.x };
+    const c = [[P, -1, 1], [Q, 1, 1], [Q, 1, -1], [P, -1, -1]].map(([R, s, k]) => `${n2(R.x + e.x * s + m.x * k)} ${n2(R.y + e.y * s + m.y * k)}`);
+    return `M${c.join('L')}Z`;
+  };
+  const clipId = `gap-${id}`;
+  const defs = `<clipPath id="${clipId}"><path clip-rule="evenodd" d="M${n2(x0)} ${n2(y0)}H${n2(x1)}V${n2(y1)}H${n2(x0)}Z${bands.map(band).join('')}"/></clipPath>`;
+  return { parts: [...cut, ...clip.map(p => ({ ...p, clip: clipId }))], defs };
+}
+
 /** Markup for one part of a bond. */
 function paint(p, color, cls = '') {
   const c = esc(color || '#000000');
+  if (p.clip) cls += ` clip-path="url(#${p.clip})"`;
   return p.fill ? `<path${cls} d="${p.d}" fill="${p.fill === true ? c : esc(p.fill)}"${p.w ? ` stroke="${c}" stroke-width="${n2(p.w)}"` : ''}/>`
-    : `<path${cls} d="${p.d}" fill="none" stroke="${c}" stroke-width="${n2(p.w)}" stroke-linecap="${p.butt || p.dash ? 'butt' : 'round'}" stroke-linejoin="${p.join ? 'miter' : 'round'}"${p.dash ? ` stroke-dasharray="${p.dash}"` : ''}/>`;
+    : `<path${cls} d="${p.d}" fill="none" stroke="${c}" stroke-width="${n2(p.w)}" stroke-linecap="${p.round ? 'round' : p.butt || p.dash ? 'butt' : 'round'}" stroke-linejoin="${p.join ? 'miter' : 'round'}"${p.dash ? ` stroke-dasharray="${p.dash}"` : ''}/>`;
 }
 
 /* ---------- dots, lone pairs and charges on bare carbons ---------- */
+/**
+ * What is drawn around an atom, in order: 'q' (a charge that is not part of the label), 'dot' for each unpaired
+ * electron, 'pair' for each lone pair. atom.spots may hold the angle of each, in degrees (0 right, 90 down).
+ */
+export function markItems(a, label) {
+  const charge = a.circled || a.qFree ? chargeOf(a) : label ? 0 : a.charge;
+  return [...(charge ? ['q'] : []), ...Array(a.radical || 0).fill('dot'), ...Array(a.lone || 0).fill('pair')];
+}
+/** Directions around an atom that are in use: its bonds, and the side its H is written on. */
+export function markTaken(a, nbrs, label) {
+  const taken = nbrs.map(n => Math.atan2(n.o.y - a.y, n.o.x - a.x));
+  if (label && !a.label && hCount(a, nbrs)) taken.push({ right: 0, left: Math.PI, down: Math.PI / 2, up: -Math.PI / 2 }[label.side]);
+  return taken;
+}
+/**
+ * Give each dot, lone pair and charge of an atom its own side: straight above, below, left or right where free
+ * (GR-5.2), or else between them. Used when they are added and by Clean up; they can be dragged anywhere after.
+ */
+export function placeSpots(doc, a, nbrs) {
+  const label = layoutLabel(doc, a, nbrs), items = markItems(a, label);
+  delete a.qAt;
+  if (!items.length) { delete a.spots; return; }
+  const taken = markTaken(a, nbrs, label), spots = [];
+  const order = [-90, 90, 0, 180, -45, -135, 45, 135];
+  for (const it of items) {
+    const gap = d => Math.min(Math.PI, ...taken.map(x => { const t = d * Math.PI / 180; return Math.abs(Math.atan2(Math.sin(t - x), Math.cos(t - x))); }));
+    const free = order.filter(d => gap(d) > Math.PI / 3 + 1e-6);
+    const pick = (free.length ? free.filter(d => d % 90 === 0).concat(free) : order).reduce((b, d) => gap(d) > gap(b) + (free.length ? 0.3 : 1e-6) ? d : b);
+    spots.push(pick);
+    taken.push(pick * Math.PI / 180);
+  }
+  a.spots = spots;
+}
+/** The dot, lone pair or charge of an atom at a point: { atom, index } or null. */
+export function markAt(doc, p, reach, adj = adjacency(doc)) {
+  for (const a of Object.values(doc.atoms)) {
+    if (!a.radical && !a.lone && !chargeOf(a)) continue;
+    const label = layoutLabel(doc, a, adj[a.id]), spots = markSpots(doc, a, adj[a.id], label);
+    const i = spots.findIndex(s => Math.hypot(s.x - p.x, s.y - p.y) < reach);
+    if (i >= 0) return { atom: a.id, index: i, it: spots[i].it };
+    const q = label?.runs.find(r => r.charge); // the charge written in the label can be taken out of it
+    if (q && p.x > q.box[0] - 1 && p.x < q.box[2] + 1 && p.y > q.box[1] - 1 && p.y < q.box[3] + 1) return { atom: a.id, index: 0, it: 'q', inLabel: true };
+  }
+  return null;
+}
 /** Where each dot, lone pair or charge sits around an atom: [{ it, x, y, angle }]. */
 export function markSpots(doc, a, nbrs, label) {
   const st = doc.style, out = [], r = st.fontSize * 0.085;
-  const charge = a.circled ? chargeOf(a) : label ? 0 : a.charge; // charges that are not part of the label
-  const items = [...(charge ? ['q'] : []), ...Array(a.radical).fill('dot'), ...Array(a.lone).fill('pair')];
+  const items = markItems(a, label);
   if (!items.length) return out;
-  const taken = nbrs.map(n => Math.atan2(n.o.y - a.y, n.o.x - a.x));
-  if (label && !a.label && hCount(a, nbrs)) taken.push({ right: 0, left: Math.PI, down: Math.PI / 2, up: -Math.PI / 2 }[label.side]);
-  for (const it of items) {
-    let best = -Math.PI / 2, score = -1;
-    for (let k = 0; k < 24; k++) {
+  const taken = markTaken(a, nbrs, label), fixed = items.map((_, i) => Number.isFinite(a.spots?.[i]) ? a.spots[i] * Math.PI / 180 : null);
+  taken.push(...fixed.filter(t => t !== null));
+  for (const [i, it] of items.entries()) {
+    let best = fixed[i] ?? -Math.PI / 2, score = fixed[i] !== null ? Infinity : -1;
+    for (let k = 0; k < 24 && score !== Infinity; k++) {
       const t = -Math.PI / 2 + k * Math.PI / 12;
       const gap = Math.min(Math.PI, ...taken.map(x => Math.abs(Math.atan2(Math.sin(t - x), Math.cos(t - x)))));
       const sc = Math.min(gap, 1.6) + (k % 6 === 0 ? 0.25 : k % 3 === 0 ? 0.1 : 0);
@@ -271,10 +475,11 @@ export function markSpots(doc, a, nbrs, label) {
         best = t;
       }
     }
-    taken.push(best);
+    if (fixed[i] === null) taken.push(best);
     const u = { x: Math.cos(best), y: Math.sin(best) };
     const d = (label ? exitLabel(label, a, u, 0, 1e3) : 0) + (it !== 'q' ? r * 2.4 : st.fontSize * (a.circled ? (label ? 0.36 : 0.5) : 0.42)), x = a.x + u.x * d, y = a.y + u.y * d;
-    out.push({ it, x, y, angle: best + Math.PI / 2 });
+    if (it === 'q' && a.qAt) out.push({ it, x: a.x + a.qAt.x, y: a.y + a.qAt.y, angle: 0 }); // a charge put somewhere by hand
+    else out.push({ it, x, y, angle: best + Math.PI / 2 });
   }
   return out;
 }
@@ -310,7 +515,7 @@ function marks(doc, a, nbrs, label) {
       out.push(`<g class="charge"><circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(R)}" fill="none" stroke="${color}" stroke-width="${w}"/>${sign}</g>`);
     }
     else if (it === 'q') {
-      const t = chargeText(a.charge), sz = st.fontSize * 0.8;
+      const t = chargeText(chargeOf(a)), sz = st.fontSize * 0.8;
       out.push(`<text class="charge" font-size="${n2(sz)}" fill="${color}" x="${n2(x - textWidth(t, sz, st.font) / 2)}" y="${n2(y + sz * 0.34)}">${t}</text>`);
     }
     else if (it === 'dot') out.push(dot(x, y));
@@ -579,24 +784,36 @@ const labelBox = l => l.boxes.reduce((m, b) => [Math.min(m[0], b[0]), Math.min(m
 /** Markup for the whole drawing, from back to front. `embed` puts pictures inside the file instead of linking to them. */
 export function renderDoc(doc, { embed = false } = {}) {
   const adj = adjacency(doc), labels = {}, st = doc.style;
+  // double bonds in a ring with a circle are drawn single: the circle stands for them (GR-6)
+  const flat = new Set();
+  for (const r of Object.values(doc.rings)) if (r.circle && !r.open && ringClosed(r, adj))
+    r.atoms.forEach((a, i) => { const n = adj[a]?.find(m => m.o.id === r.atoms[(i + 1) % r.atoms.length]); if (n) flat.add(n.b.id); });
   for (const id in doc.atoms) {
     const l = layoutLabel(doc, doc.atoms[id], adj[id]);
     if (l) labels[id] = l;
   }
   const objs = Object.values(doc.objects), front = o => !o.back, draw = o => objectHighlight(doc, o) + objectMarkup(doc, o, embed);
   let out = objs.filter(o => o.back).map(draw).join('');
+  const over = crossings(doc), drawBond = b => {
+    let parts = bondParts(doc, b, adj, labels, flat), defs = '';
+    if (over.has(b.id)) ({ parts, defs } = withGaps(doc, b.id, parts, over.get(b.id).flatMap(q => bandsOf(doc, bondParts(doc, q, adj, labels, flat)))));
+    return `${defs}<g id="${b.id}" class="bond bond-${b.type}" data-order="${b.order}" data-atoms="${b.a} ${b.b}">${parts.map(p => paint(p, b.color)).join('')}</g>`;
+  };
   components(doc, adj).forEach((ids, i) => {
     const bonds = [...new Set(ids.flatMap(id => adj[id].map(n => n.b)))];
     const info = analyse(doc, ids);
     out += `<g id="mol${i + 1}" class="molecule"${info.unknown.length ? '' : ` data-formula="${hillText(info.f)}"`}>`;
-    const inMol = new Set(ids), fills = Object.values(doc.rings).filter(r => inMol.has(r.atoms[0]) && ringClosed(r, adj));
+    const inMol = new Set(ids), marked = Object.values(doc.rings).filter(r => inMol.has(r.atoms[0]) && ringClosed(r, adj)), fills = marked.filter(r => r.color && !r.open);
     if (fills.length)
       out += `<g class="ring-fills">${fills.map(r => `<path id="${r.id}" class="ring-fill" d="M${r.atoms.map(a => `${n2(doc.atoms[a].x)} ${n2(doc.atoms[a].y)}`).join('L')}Z" fill="${esc(r.color)}"/>`).join('')}</g>`;
     out += highlightMarkup(doc, ids, bonds, labels);
     if (bonds.length)
-      out += `<g class="bonds">${bonds.map(b => `<g id="${b.id}" class="bond bond-${b.type}" data-order="${b.order}" data-atoms="${b.a} ${b.b}">${bondParts(doc, b, adj, labels).map(p => paint(p, b.color)).join('')}</g>`).join('')}</g>`;
+      out += `<g class="bonds">${bonds.map(drawBond).join('')}</g>`;
+    const circles = marked.filter(r => r.circle).map(r => delocalMarkup(doc, r)).join('');
+    if (circles) out += `<g class="delocalized">${circles}</g>`;
     const atoms = ids.map(id => {
-      const a = doc.atoms[id], l = labels[id], m = marks(doc, a, adj[id], l) + attachMarkup(doc, a, adj[id]);
+      const a = doc.atoms[id], l = labels[id], m = marks(doc, a, adj[id], l) + attachMarkup(doc, a, adj[id])
+        + (carbonDot(doc, a, adj[id]) ? `<circle class="carbon-dot" cx="${n2(a.x)}" cy="${n2(a.y)}" r="${n2(Math.max(st.lineWidth * 1.6, st.bondLength * 0.06))}" fill="${esc(atomColor(doc, a))}"/>` : '');
       if (!l && !m) return '';
       const t = l
         ? `<text xml:space="preserve" font-size="${n2(st.fontSize)}" fill="${esc(atomColor(doc, a))}">${l.runs.map(r => `<tspan x="${n2(r.x)}" y="${n2(r.y)}"${r.k ? ` font-size="${n2(r.size)}"` : ''}>${esc(r.t)}</tspan>`).join('')}</text>`
@@ -608,6 +825,68 @@ export function renderDoc(doc, { embed = false } = {}) {
   });
   return seeThrough(out + objs.filter(front).map(draw).join(''));
 }
+
+/**
+ * A circle in a ring, or a curve along an open path of atoms such as an allyl system (GR-6): solid, dashed or dotted
+ * (r.line), as thick as a bond. The curve runs where the second lines of double bonds would be: on the side the drawn
+ * double bonds have theirs, or else all on one side of the chain (inside its bend); parallel to the first and last
+ * bonds at its ends, and across the middle of each bond at that bond's angle.
+ */
+export function delocalMarkup(doc, r) {
+  const st = doc.style, w = n2(st.lineWidth), color = r.ink || '#000000', shape = delocalShape(doc, r);
+  const look = r.line === 'dash' ? ` stroke-dasharray="${n2(st.hashSpacing)} ${n2(st.hashSpacing * 0.9)}"` : r.line === 'dot' ? ` stroke-dasharray="0 ${n2(Math.max(st.hashSpacing * 0.9, st.lineWidth * 3))}" stroke-linecap="round"` : '';
+  if (shape.circle) return `<circle id="${r.id}" class="ring-circle" cx="${n2(shape.circle.cx)}" cy="${n2(shape.circle.cy)}" r="${n2(shape.circle.r)}" fill="none" stroke="${color}" stroke-width="${w}"${look}/>`;
+  return `<path id="${r.id}" class="ring-circle" d="${shape.d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round"${look}/>`;
+}
+
+/** The outline of a ring circle ({ circle: { cx, cy, r } }) or of a delocalized curve ({ d }). */
+export function delocalShape(doc, r) {
+  const st = doc.style, P = r.atoms.map(i => doc.atoms[i]);
+  const spacing = len => len * st.bondSpacing / 100 * Math.min(1, st.bondLength / len * 1.2); // as for a double bond
+  if (!r.open) {
+    const c = { x: P.reduce((s, p) => s + p.x, 0) / P.length, y: P.reduce((s, p) => s + p.y, 0) / P.length }, sep = spacing(st.bondLength);
+    const mids = P.map((p, i) => { const q = P[(i + 1) % P.length]; return Math.hypot((p.x + q.x) / 2 - c.x, (p.y + q.y) / 2 - c.y); });
+    return { circle: { cx: c.x, cy: c.y, r: Math.max(sep, Math.min(...mids) - sep * 1.4) } };
+  }
+  const bonds = delocalBonds(doc, r);
+  const first = bonds[0], last = bonds.at(-1), cut = t => t.len * 0.12; // a little short of the end atoms
+  const S = { x: first.start.x + first.u.x * cut(first), y: first.start.y + first.u.y * cut(first) };
+  const E = { x: last.end.x - last.u.x * cut(last), y: last.end.y - last.u.y * cut(last) };
+  let d = `M${n2(S.x)} ${n2(S.y)}L${n2(first.mid.x)} ${n2(first.mid.y)}`;
+  for (let i = 0; i < bonds.length - 1; i++) { // from the middle of one bond to the next, leaving and arriving along each
+    const p = bonds[i], q = bonds[i + 1], h = Math.hypot(q.mid.x - p.mid.x, q.mid.y - p.mid.y) / 3;
+    d += `C${n2(p.mid.x + p.u.x * h)} ${n2(p.mid.y + p.u.y * h)} ${n2(q.mid.x - q.u.x * h)} ${n2(q.mid.y - q.u.y * h)} ${n2(q.mid.x)} ${n2(q.mid.y)}`;
+  }
+  return { d: d + `L${n2(E.x)} ${n2(E.y)}` };
+}
+
+/**
+ * The bonds of an open delocalized path, each with its direction u and its start, middle and end moved to where the
+ * second line of a double bond goes: [{ u, len, start, mid, end }].
+ */
+export function delocalBonds(doc, r, adj = adjacency(doc)) {
+  const st = doc.style, P = r.atoms.map(i => doc.atoms[i]), first = P[0], last = P.at(-1);
+  const spacing = len => len * st.bondSpacing / 100 * Math.min(1, st.bondLength / len * 1.2);
+  // the side for bonds that are not drawn as double: away from the middle atoms, inside the bend (or else below)
+  const cl = Math.hypot(last.x - first.x, last.y - first.y);
+  let N = cl > 0.01 ? { x: -(last.y - first.y) / cl, y: (last.x - first.x) / cl } : { x: 0, y: 1 };
+  const inner = P.slice(1, -1), bulge = inner.reduce((s, p) => s + (p.x - first.x) * N.x + (p.y - first.y) * N.y, 0) / (inner.length || 1);
+  if (Math.abs(bulge) > 0.01 * st.bondLength ? bulge > 0 : N.y < 0) N = { x: -N.x, y: -N.y };
+  if (r.flip) N = { x: -N.x, y: -N.y }; // the user chose the other side
+  return P.slice(1).map((q, i) => {
+    const p = P[i], len = Math.hypot(q.x - p.x, q.y - p.y) || 1, u = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
+    let n = { x: -u.y, y: u.x };
+    if (n.x * N.x + n.y * N.y < 0) n = { x: -n.x, y: -n.y };
+    const b = adj[r.atoms[i]]?.find(m => m.o.id === r.atoms[i + 1])?.b;
+    if (b?.order === 2) { // follow the drawn double bond
+      const side = doubleSide(b, doc, adj), A = doc.atoms[b.a], B = doc.atoms[b.b], l = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+      if (side !== 'c') { const s = side === 'r' ? 1 : -1; n = { x: -(B.y - A.y) / l * s, y: (B.x - A.x) / l * s }; }
+    }
+    const o = spacing(len), m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    return { u, len, start: { x: p.x + n.x * o, y: p.y + n.y * o }, mid: { x: m.x + n.x * o, y: m.y + n.y * o }, end: { x: q.x + n.x * o, y: q.y + n.y * o } };
+  });
+}
+
 /** Colours with opacity (#rrggbbaa) become a colour and an opacity, which every SVG program understands. */
 export const seeThrough = markup => markup.replace(/ (fill|stroke)="#([0-9a-f]{6})([0-9a-f]{2})"/gi, (m, k, c, a) => ` ${k}="#${c}" ${k}-opacity="${+(parseInt(a, 16) / 255).toFixed(3)}"`);
 

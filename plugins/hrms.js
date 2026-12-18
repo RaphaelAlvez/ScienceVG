@@ -3,7 +3,8 @@
 // Isotope masses and abundances come from the NIST database "Atomic Weights and Isotopic Compositions with Relative
 // Atomic Masses" (J. S. Coursey, D. J. Schwab, J. J. Tsai and R. A. Dragoset, NIST Physical Measurement Laboratory,
 // https://www.nist.gov/pml/atomic-weights-and-isotopic-compositions-relative-atomic-masses), which compiles:
-//   masses:      M. Wang et al., "The AME2012 atomic mass evaluation", Chinese Physics C 36, 1603 (2012).
+//   masses:      M. Wang et al., "The AME2012 atomic mass evaluation", Chinese Physics C 36, 1603 (2012),
+//                https://doi.org/10.1088/1674-1137/36/12/003.
 //   abundances:  M. Berglund and M. E. Wieser, "Isotopic compositions of the elements 2009 (IUPAC Technical Report)",
 //                Pure and Applied Chemistry 83, 397–410 (2011), https://doi.org/10.1351/PAC-REP-10-06-02.
 // Data of the US government, in the public domain. The electron mass is CODATA 2018.
@@ -175,25 +176,44 @@ export const formulaText = f => hillOrder(f).map(el => el + (f[el] > 1 ? f[el] :
 /* =================== isotope pattern =================== */
 const isotopesOf = el => el === 'D' ? [{ a: 2, m: ELEMENT_ISOTOPES.H[1].m, p: 1 }] : el === 'T' ? [{ a: 3, m: 3.01604928132, p: 1 }] : ELEMENT_ISOTOPES[el];
 
-/** Combine two lists of [mass, probability], dropping what is smaller than `cut` and merging masses closer than 1e-6. */
+/** Add two lists of rarer isotopes, such as { '13C': 1 } and { '18O': 1 }. */
+function joinIsotopes(a, b) {
+  if (!b) return a;
+  const out = { ...a };
+  for (const k in b) out[k] = (out[k] || 0) + b[k];
+  return out;
+}
+
+/**
+ * Combine two lists of [mass, probability, rarer isotopes], dropping what is smaller than `cut` and merging masses
+ * closer than 1e-6 (the merged entry keeps the isotopes of the larger one).
+ */
 function convolve(a, b, cut) {
   const out = [];
-  for (const [m1, p1] of a) for (const [m2, p2] of b) { const p = p1 * p2; if (p >= cut) out.push([m1 + m2, p]); }
+  for (const [m1, p1, c1] of a) for (const [m2, p2, c2] of b) { const p = p1 * p2; if (p >= cut) out.push([m1 + m2, p, joinIsotopes(c1, c2)]); }
   out.sort((x, y) => x[0] - y[0]);
   const merged = [];
-  for (const [m, p] of out) {
+  for (const [m, p, c] of out) {
     const last = merged.at(-1);
-    if (last && m - last[0] < 1e-6) { last[0] = (last[0] * last[1] + m * p) / (last[1] + p); last[1] += p; } else merged.push([m, p]);
+    if (last && m - last[0] < 1e-6) {
+      if (p > last[1]) last[2] = c;
+      last[0] = (last[0] * last[1] + m * p) / (last[1] + p);
+      last[1] += p;
+    } else merged.push([m, p, c]);
   }
   if (merged.length > 4000) return merged.sort((x, y) => y[1] - x[1]).slice(0, 4000).sort((x, y) => x[0] - y[0]); // keep it quick
   return merged;
 }
 
-/** Every isotopic composition of a formula with its exact mass and probability: [[mass, probability], ...]. */
+/**
+ * Every isotopic composition of a formula: [[mass, probability, rarer isotopes], ...]. The rarer isotopes are those
+ * other than the most abundant one of each element, counted by name: { '13C': 1, '37Cl': 1 }.
+ */
 export function finePattern(f, cut = 1e-9) {
-  let all = [[0, 1]];
+  let all = [[0, 1, {}]];
   for (const el of hillOrder(f)) {
-    let n = f[el], power = isotopesOf(el).map(i => [i.m, i.p]), part = [[0, 1]];
+    const isotopes = isotopesOf(el), main = isotopes.reduce((a, b) => (b.p > a.p ? b : a));
+    let n = f[el], power = isotopes.map(i => [i.m, i.p, i === main ? {} : { [i.a + el]: 1 }]), part = [[0, 1, {}]];
     while (n > 0) { // repeated squaring
       if (n & 1) part = convolve(part, power, cut);
       n >>= 1;
@@ -215,10 +235,11 @@ export const toMz = (mass, z) => z ? (mass - z * ELECTRON) / Math.abs(z) : mass;
  */
 export function simulate(molecule, ion, resolution = 60000) {
   const formula = ionFormula(molecule, ion), z = ion.z, charge = Math.abs(z) || 1;
-  const fine = finePattern(formula).map(([m, p]) => [toMz(m, z), p]);
+  const fine = finePattern(formula).map(([m, p, c]) => [toMz(m, z), p, c]);
   const top = Math.max(...fine.map(p => p[1])), shown = fine.filter(p => p[1] >= top * 1e-4);
   const mz = toMz(monoisotopicMass(formula), z);
-  if (!resolution) return { formula, mz, peaks: shown.map(([m, p]) => ({ mz: m, i: 100 * p / top })).filter(p => p.i >= 0.01), curve: null };
+  const parts = list => { const sum = list.reduce((s, q) => s + q[1], 0); return list.sort((a, b) => b[1] - a[1]).slice(0, 5).map(([m, p, c]) => ({ mz: m, share: p / sum, formula: isotopeFormula(formula, c) })); };
+  if (!resolution) return { formula, mz, peaks: shown.map(q => ({ mz: q[0], i: 100 * q[1] / top, parts: parts([q]) })).filter(p => p.i >= 0.01), curve: null };
 
   // A Gaussian for each fine peak, on a grid a tenth of a peak width apart.
   const width = shown[0][0] / resolution, sigma = width / 2.35482, step = width / 10;
@@ -233,11 +254,24 @@ export function simulate(molecule, ion, resolution = 60000) {
   const high = Math.max(...y), peaks = [];
   for (let k = 1; k < count - 1; k++) if (y[k] >= y[k - 1] && y[k] > y[k + 1] && y[k] >= high * 1e-4) {
     const x = from + k * step, under = shown.filter(([m]) => Math.abs(m - x) <= width / 2), total = under.reduce((s, p) => s + p[1], 0);
-    peaks.push({ mz: total ? under.reduce((s, [m, p]) => s + m * p, 0) / total : x, i: 100 * y[k] / high });
+    peaks.push({ mz: total ? under.reduce((s, [m, p]) => s + m * p, 0) / total : x, i: 100 * y[k] / high, parts: parts(under.length ? [...under] : [shown.reduce((a, b) => (Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a))]) });
   }
   const curve = [];
   for (let k = 0; k < count; k++) if (y[k] >= high * 2e-4 || (y[k - 1] ?? 0) >= high * 2e-4 || (y[k + 1] ?? 0) >= high * 2e-4) curve.push([from + k * step, 100 * y[k] / high]);
   return { formula, mz, charge, peaks: peaks.filter(p => p.i >= 0.01), curve };
+}
+
+const SUPER = '⁰¹²³⁴⁵⁶⁷⁸⁹', SUB = '₀₁₂₃₄₅₆₇₈₉';
+const digits = (n, set) => String(n).replace(/\d/g, d => set[d]);
+/** A formula with its rarer isotopes written out, such as C₉¹³CH₁₅NO: Hill order, each isotope after its element. */
+export function isotopeFormula(f, rare = {}) {
+  let out = '';
+  for (const el of hillOrder(f)) {
+    const mine = Object.entries(rare).filter(([k]) => k.replace(/^\d+/, '') === el), main = f[el] - mine.reduce((s, [, n]) => s + n, 0);
+    if (main > 0) out += el + (main > 1 ? digits(main, SUB) : '');
+    for (const [k, n] of mine.sort()) out += digits(k.match(/^\d+/)[0], SUPER) + el + (n > 1 ? digits(n, SUB) : '');
+  }
+  return out;
 }
 
 /** Charge as written after a formula: +, 2+, − ... */
@@ -282,6 +316,28 @@ function openWindow(app) {
   const measured = h('input', { type: 'text', inputMode: 'decimal', placeholder: 'optional', autocomplete: 'off' });
   const picture = h('div', { className: 'hrms-plot' }), table = h('div', { className: 'hrms-peaks' });
   const line = h('p', { className: 'hrms-line' }), problem = h('p', { className: 'flag', role: 'alert' });
+  const tip = h('div', { className: 'hrms-tip', role: 'tooltip', hidden: true });
+  const source = (text, href) => h('a', { href, target: '_blank', rel: 'noopener', textContent: text });
+  picture.style.position = 'relative';
+  /** The isotopes behind a peak, for the hover box and the table. */
+  const describePeak = p => {
+    const z = chargeText(IONS.find(i => i.id === ion.value).z);
+    return [`m/z ${p.mz.toFixed(4)} · ${p.i.toFixed(p.i < 1 ? 2 : 1)} %`, ...p.parts.filter(q => q.share >= 0.005).map(q => q.formula + z + (p.parts.length > 1 ? `  (${(q.share * 100).toFixed(q.share < 0.1 ? 1 : 0)} %)` : ''))];
+  };
+  picture.onmousemove = e => {
+    const hit = e.target.closest?.('.hrms-hit'), mark = picture.querySelector('.hrms-mark');
+    if (!hit || !result) { tip.hidden = true; mark?.setAttribute('visibility', 'hidden'); return; }
+    const p = result.peaks[+hit.dataset.k], [head, ...rows] = describePeak(p);
+    tip.replaceChildren(h('b', { textContent: head }), ...rows.map(t => h('div', { textContent: t })));
+    tip.hidden = false;
+    mark.setAttribute('cx', hit.dataset.x);
+    mark.setAttribute('cy', hit.dataset.y);
+    mark.setAttribute('visibility', 'visible');
+    const box = picture.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+    tip.style.left = Math.min(x + 14, box.width - tip.offsetWidth - 4) + 'px';
+    tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+  };
+  picture.onmouseleave = () => { tip.hidden = true; picture.querySelector('.hrms-mark')?.setAttribute('visibility', 'hidden'); };
   let result = null;
 
   function update() {
@@ -292,10 +348,11 @@ function openWindow(app) {
       const value = measured.value.trim().replace(',', '.'), ok = value && Number.isFinite(+value);
       line.textContent = reportLine(result, chosen, ok ? value : null, true);
       picture.innerHTML = plotSVG(result, chosen);
+      picture.append(tip);
       const top = [...result.peaks].sort((a, b) => b.i - a.i).slice(0, 12).sort((a, b) => a.mz - b.mz);
       table.replaceChildren(h('table', {},
-        h('tr', {}, h('th', { textContent: 'm/z' }), h('th', { textContent: 'Intensity' })),
-        ...top.map(p => h('tr', {}, h('td', { textContent: p.mz.toFixed(4) }), h('td', { textContent: p.i.toFixed(p.i < 1 ? 2 : 1) + ' %' })))));
+        h('tr', {}, h('th', { textContent: 'm/z' }), h('th', { textContent: 'Intensity' }), h('th', { textContent: 'Isotopes', style: 'text-align:left' })),
+        ...top.map(p => h('tr', { title: describePeak(p).slice(1).join('\n') }, h('td', { textContent: p.mz.toFixed(4) }), h('td', { textContent: p.i.toFixed(p.i < 1 ? 2 : 1) + ' %' }), h('td', { className: 'hrms-iso', textContent: p.parts[0].formula + chargeText(chosen.z) })))));
     } catch (e) {
       result = null;
       problem.textContent = e.message;
@@ -316,7 +373,9 @@ function openWindow(app) {
     h('h2', { textContent: 'HRMS spectrum' }),
     h('div', { className: 'hrms-form' }, ui.field('Formula of M', formula), ui.field('Ion', ion), ui.field('Resolving power', power), ui.field('Found m/z', measured)),
     problem, picture, h('div', { className: 'hrms-below' }, table, line),
-    h('p', { className: 'note-text', textContent: 'Masses: AME2012. Abundances: IUPAC 2009. Both as compiled by NIST.' }),
+    h('p', { className: 'note-text' }, 'Masses: ', source('AME2012', 'https://doi.org/10.1088/1674-1137/36/12/003'),
+      '. Abundances: ', source('IUPAC 2009', 'https://doi.org/10.1351/PAC-REP-10-06-02'),
+      '. Both as compiled by ', source('NIST', 'https://www.nist.gov/pml/atomic-weights-and-isotopic-compositions-relative-atomic-masses'), '.'),
     h('div', { className: 'actions' }, copy, insert, h('button', { className: 'btn primary', textContent: 'Close', onclick: () => dialog.close() })));
   if (!document.querySelector('#hrms-style')) document.head.append(h('style', { id: 'hrms-style', textContent: STYLE }));
   update();
@@ -331,6 +390,10 @@ const STYLE = `
 .hrms-below { display: flex; gap: 18px; align-items: flex-start; }
 .hrms-peaks table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
 .hrms-peaks td, .hrms-peaks th { padding: 2px 10px 2px 0; text-align: right; }
+.hrms-tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid #c9d3d3; border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; z-index: 2; }
+.hrms-tip b { display: block; margin-bottom: 2px; font-variant-numeric: tabular-nums; }
+.hrms-hit { cursor: crosshair; }
+.hrms-peaks td.hrms-iso { text-align: left; color: #555; }
 .hrms-line { flex: 1; user-select: all; font-size: 13px; background: #f4f7f7; padding: 8px 10px; border-radius: 6px; }
 `;
 
@@ -360,6 +423,8 @@ function plotSVG(result, ion) {
     ${ticks.map(t => `<line x1="${X(t)}" x2="${X(t)}" y1="${Y(0)}" y2="${+Y(0) + 4}" stroke="#555"/><text x="${X(t)}" y="${+Y(0) + 16}" text-anchor="middle" fill="#555">${t}</text>`).join('')}
     ${line}
     ${labels.map(p => `<text x="${X(p.mz)}" y="${+Y(p.i) - 5}" text-anchor="middle" fill="#222">${p.mz.toFixed(4)}</text>`).join('')}
+    <circle class="hrms-mark" r="3.5" fill="#e8a33d" stroke="#fff" visibility="hidden"/>
+    ${result.peaks.map((p, k) => p.i >= 0.2 ? `<rect class="hrms-hit" data-k="${k}" data-x="${X(p.mz)}" data-y="${Y(p.i)}" x="${+X(p.mz) - 5}" y="${T}" width="10" height="${+Y(0) - T}" fill="transparent"/>` : '').join('')}
     <text x="${W - 10}" y="12" text-anchor="end" fill="#222">${formulaText(result.formula)} ${ion.short || ion.name.split(' (')[0]}</text>
   </svg>`;
 }

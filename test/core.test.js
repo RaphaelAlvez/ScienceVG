@@ -66,3 +66,18 @@ test('rings, fills and highlights', () => {
   delete d.bonds[Object.keys(d.bonds)[0]]; pruneRings(d); assert.equal(Object.keys(d.rings).length, 3);
   const old = JSON.parse(JSON.stringify(d)); delete old.rings; assert.doesNotThrow(() => renderDoc(normalize(old)));
 });
+
+test('a bond drawn over another leaves a gap in it', async () => {
+  const { crossings } = await import('../src/core/render.js');
+  const { toCDXML } = await import('../importers/chemdraw/write.js');
+  const d = newDoc(), a = addAtom(d, 0, 0), b = addAtom(d, 0, 20), under = addBond(d, a.id, b.id, { order: 2 });
+  const top = addBond(d, addAtom(d, -10, 10).id, addAtom(d, 10, 10).id);
+  assert.deepEqual([...crossings(d)].map(([k, v]) => [k, v.map(q => q.id)]), [[under.id, [top.id]]]);
+  const svg = renderDoc(d), drawn = svg.match(new RegExp(`<g id="${under.id}"[^]*?</g>`))[0];
+  assert.equal((drawn.match(/M/g) || []).length, 4, 'both lines of the double bond are cut in two');
+  assert.match(toCDXML(d), /CrossingBonds/);
+  // bonds that only meet at an atom do not cross
+  const e = newDoc(), c = addAtom(e, 0, 0);
+  addBond(e, c.id, addAtom(e, 10, 0).id); addBond(e, c.id, addAtom(e, 0, 10).id);
+  assert.equal(crossings(e).size, 0);
+});

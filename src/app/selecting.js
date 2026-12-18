@@ -1,9 +1,10 @@
 // Shared by the select and lasso tools: picking, moving, resizing and rotating.
 import { extract, insert, transform, mergeOverlaps, withGroups, DEG } from '../core/edit.js';
-import { bendTo, slideEnd, moveEnd } from '../core/arrow.js';
+import { bendTo, slideEnd, moveEnd, arrowCurve } from '../core/arrow.js';
 import { objectBox } from '../core/render.js';
 import { middle, rotation } from './geometry.js';
 import { idsInside, bracketTextAt } from './hit-testing.js';
+import { snapPoint } from './snapping.js';
 
 const HANDLE_REACH = 9; // pixels
 
@@ -22,6 +23,12 @@ export function grabHandle(g) {
 export function pressSelection(g, { lasso = false } = {}) {
   const { editor, start, hit, event } = g;
   if (grabHandle(g)) return;
+  if (hit?.type === 'deloc') { // a circle or curve: selected on its own, to restyle or delete
+    editor.select(event.shiftKey ? [...editor.sel, hit.id] : [hit.id]);
+    g.moving = true;
+    g.ids = new Set(); // dragging it moves nothing
+    return;
+  }
   if (hit) {
     const already = editor.picked().has(hit.id);
     if (event.shiftKey) { // Shift adds to or removes from the selection
@@ -96,13 +103,31 @@ function resizeTextBox(g, id, west) {
   });
 }
 
-/** Drag an end of an arrow along its line or circle, or its middle to bend it. Alt moves freely. */
+/**
+ * Drag an end of an arrow along its line or circle (shown faintly), or its middle to bend it. Alt, or taking the end
+ * well away from the line or circle, moves it freely: then it turns in 15° steps and hooks onto other lines.
+ */
 function dragArrow(g, id) {
   const { handle, now, event } = g;
   g.slide ||= {}; // how far round the circle the pointer has gone
   g.preview(doc => {
     const arrow = doc.objects[id];
-    if (handle !== 'bend' && event.altKey) { g.note = ''; return moveEnd(arrow, handle, now); }
+    const onto = handle !== 'bend' && snapPoint(doc, now, g.editor.k, id); // the end or middle of another line
+    g.snapMarks = onto ? [onto] : [];
+    g.guide = null;
+    if (onto) { g.note = ''; return moveEnd(arrow, handle, onto); }
+    if (handle !== 'bend') {
+      const c = arrowCurve(arrow), off = c.sweep ? Math.abs(Math.hypot(now.x - c.centre.x, now.y - c.centre.y) - c.radius)
+        : Math.abs((now.x - arrow.x1) * (arrow.y2 - arrow.y1) - (now.y - arrow.y1) * (arrow.x2 - arrow.x1)) / (c.length || 1);
+      if (off * g.editor.k > 16) g.free = true; // well away from the line: it no longer has to follow it
+      if (event.altKey) { g.note = ''; return moveEnd(arrow, handle, now); }
+      if (g.free) {
+        const fixed = handle === 'p1' ? { x: arrow.x2, y: arrow.y2 } : { x: arrow.x1, y: arrow.y1 }, t = g.snap(Math.atan2(now.y - fixed.y, now.x - fixed.x)), l = Math.hypot(now.x - fixed.x, now.y - fixed.y);
+        g.note = Math.round(t / DEG) + '°';
+        return moveEnd(arrow, handle, { x: fixed.x + l * Math.cos(t), y: fixed.y + l * Math.sin(t) });
+      }
+      g.guide = c.sweep ? { cx: c.centre.x, cy: c.centre.y, r: c.radius } : { x1: arrow.x1, y1: arrow.y1, x2: arrow.x2, y2: arrow.y2 }; // the path to follow
+    }
     const arc = handle === 'bend' ? bendTo(arrow, now, event.altKey) : slideEnd(arrow, handle, now, g.slide);
     g.note = arc || handle === 'bend' ? Math.round(arc / DEG) + '°' : '';
   });

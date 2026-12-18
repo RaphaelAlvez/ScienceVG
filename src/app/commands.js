@@ -2,19 +2,55 @@
 //   run(app, value, extra): `value` is the text after the id, as in 'atom.label OMe'; `extra` is passed by buttons.
 //   enabled(app), active(app): optional, for greying out or pressing in a button.
 //   Returning false means "nothing to do here", which lets the browser handle the key.
-import { PRESETS, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP, findBond } from '../core/model.js';
+import { COMPOUND_KINDS, nextCompoundNumber } from '../core/compounds.js';
+import { PRESETS, components, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP, findBond, markRing, ringFill, kekulize, adjacency } from '../core/model.js';
 import * as edit from '../core/edit.js';
 import { splitArrow, ellipseToArrows } from '../core/arrow.js';
-import { bounds } from '../core/render.js';
+import { bounds, labelVisible, mustShowC } from '../core/render.js';
 import { hillText, elementColor } from '../core/chem.js';
 import { captionStyle, setCaptionStyle, toggleCaptionFormat } from './caption-style.js';
 import { contract, expand } from './abbreviation-commands.js';
 
 const hasSelection = app => app.editor.sel.size > 0;
+/**
+ * Put compound labels of these kinds under the selected structures (or all of them): GR-11.3. A structure keeps one
+ * label of each kind. Numbers count on from the highest one in the drawing.
+ */
+export function addCompoundLabels(app, kinds) {
+  const { editor } = app, doc0 = editor.doc, picked = editor.sel.size ? editor.full() : null;
+  if (picked) for (const id of [...picked]) if (doc0.objects[id]?.compound) picked.add(doc0.objects[id].on); // a label stands for its structure
+  const mols = components(doc0).filter(c => c.length && (!picked || c.some(id => picked.has(id))) && !c.every(id => doc0.atoms[id].centre));
+  if (!mols.length) return app.ui.toast('Draw a structure first.');
+  const made = editor.change(doc => mols.flatMap(ids => kinds.filter(kind => !Object.values(doc.objects).some(o => o.compound?.kind === kind && ids.includes(o.on))).map(kind => {
+    const text = kind === 'number' ? nextCompoundNumber(doc) : kind === 'name' ? 'Name' : '';
+    return addObject(doc, { type: 'text', ...editor.text, color: null, text, bold: kind === 'number', chem: kind === 'formula', align: 'center', width: null, x: 0, y: 0, on: ids[0], compound: { kind, gap: null } }).id;
+  })));
+  if (!made.length) return app.ui.toast('These structures have that label already.');
+  editor.setTool({ t: 'select' });
+  editor.select(made);
+}
+/** The atoms, in order, of bonds that form one unbranched open row, or null. */
+function openPath(doc, bondIds) {
+  if (bondIds.length < 2) return null;
+  const deg = {}, next = {};
+  for (const id of bondIds) {
+    const b = doc.bonds[id];
+    for (const [p, q] of [[b.a, b.b], [b.b, b.a]]) { deg[p] = (deg[p] || 0) + 1; (next[p] ||= []).push(q); }
+  }
+  const ends = Object.keys(deg).filter(a => deg[a] === 1);
+  if (ends.length !== 2 || Object.values(deg).some(n => n > 2)) return null;
+  const path = [ends[0]];
+  while (path.length <= bondIds.length) {
+    const n = next[path.at(-1)].find(q => q !== path.at(-2));
+    if (!n) break;
+    path.push(n);
+  }
+  return path.length === bondIds.length + 1 ? path : null;
+}
 const hasBonds = app => Object.keys(app.editor.doc.bonds).length > 0;
 const BONDS = {
   single: [1, 'plain'], double: [2, 'plain'], triple: [3, 'plain'], wedge: [1, 'wedge'], hash: [1, 'hash'],
-  hollow: [1, 'hollow'], bold: [1, 'bold'], dash: [1, 'dash'], wavy: [1, 'wavy'], dative: [1, 'dative'],
+  hollow: [1, 'hollow'], bold: [1, 'bold'], dash: [1, 'dash'], dot: [1, 'dot'], wavy: [1, 'wavy'], dative: [1, 'dative'],
 };
 const RINGS = { benzene: { n: 6, aromatic: true }, chair: { n: 6, chair: true } };
 
@@ -71,7 +107,12 @@ export const commands = [
     // Selected atoms, the atom under the pointer (shortcuts only), or else arm the tool that places this label.
     id: 'atom.label', name: label => `Label ${label}`, icon: 'text',
     run({ editor }, label, extra) {
-      const { atoms, own } = editor.targets();
+      const { atoms, own } = editor.targets(), doc0 = editor.doc;
+      const carbons = label === 'C' && atoms.length && atoms.every(id => { const a = doc0.atoms[id]; return a.el === 'C' && !a.label && !a.charge && !a.isotope && !a.centre; });
+      if (carbons && !extra?.button) { // C on a carbon shows its C, or hides it again
+        const adj = adjacency(doc0), shown = atoms.every(id => labelVisible(doc0, doc0.atoms[id], adj[id]));
+        return editor.change(doc => atoms.forEach(id => { doc.atoms[id].show = shown ? (mustShowC(doc, doc.atoms[id], adj[id]) ? 'hide' : false) : true; }));
+      }
       if (atoms.length && (own || !extra?.button)) editor.change(doc => atoms.forEach(id => setAtomText(doc, id, label)));
       else editor.setTool({ t: 'atom', el: label });
     },
@@ -94,6 +135,8 @@ export const commands = [
     id: 'bond.set', name: kind => kind[0].toUpperCase() + kind.slice(1) + ' bond', icon: 'bond-plain-1',
     run({ editor }, kind) {
       const [order, type] = BONDS[kind], { bonds } = editor.targets();
+      const marks = [...editor.sel].filter(id => editor.doc.rings[id]?.circle), line = { single: null, dash: 'dash', dot: 'dot' }[kind];
+      if (marks.length && line !== undefined) return editor.change(doc => marks.forEach(id => { if (line) doc.rings[id].line = line; else delete doc.rings[id].line; }));
       editor.change(doc => edit.setBonds(doc, bonds, { order, type }));
     },
   },
@@ -154,8 +197,30 @@ export const commands = [
     id: 'structure.clean', name: 'Clean up', icon: 'clean',
     run(app) {
       if (!hasBonds(app)) return app.ui.toast('Draw a structure first.');
-      const { editor } = app;
-      editor.change(doc => edit.cleanUp(doc, editor.sel.size ? editor.full() : null));
+      const { editor } = app, { doc } = editor, last = editor.lastCleanUp, again = last && last.doc === JSON.stringify(doc), press = again ? last.press + 1 : 0;
+      const full = editor.sel.size ? editor.full() : null, bonds = full ? [...full].filter(id => doc.bonds[id]) : [];
+      const options = { ...app.settings.get('cleanUp'), press, ...(again && { odd: last.odd }) };
+      if (bonds.length === 1 && [...full].every(id => doc.bonds[id] || doc.atoms[id] && (doc.bonds[bonds[0]].a === id || doc.bonds[bonds[0]].b === id) || doc.objects[id])) {
+        options.refBond = [doc.bonds[bonds[0]].a, doc.bonds[bonds[0]].b]; // one bond: Clean up goes by it
+      } else if (bonds.length > 1) { // a chain, part of a molecule: only that is put at good angles
+        const atoms = new Set([...full].filter(id => doc.atoms[id])), mol = components(doc).find(c => c.some(id => atoms.has(id)));
+        if (mol && mol.some(id => !atoms.has(id)) && components(doc).filter(c => c.some(id => atoms.has(id))).length === 1) {
+          let marks;
+          editor.change(d => { marks = edit.straightenChain(d, atoms); });
+          if (marks) return editor.flash(marks);
+        }
+      }
+      // a press that would give the same picture again goes on to the next one
+      const where = d => JSON.stringify(Object.values(d.atoms).map(a => [Math.round(a.x * 100), Math.round(a.y * 100)]));
+      for (let tries = 0; press > 0 && tries < 8; tries++) {
+        const trial = JSON.parse(JSON.stringify(doc));
+        edit.cleanUp(trial, full, options);
+        if (where(trial) !== where(doc)) break;
+        options.press++;
+      }
+      const ref = editor.change(d => edit.cleanUp(d, full, options));
+      editor.lastCleanUp = { doc: JSON.stringify(editor.doc), press: options.press, odd: press === 0 ? !!ref?.odd : last.odd }; // the next Clean up in a row goes on from here
+      if (ref) editor.flash(ref); // what Clean up went by
     },
   },
   {
@@ -170,19 +235,44 @@ export const commands = [
   },
   {
     id: 'structure.formula', name: 'Formula', icon: 'formula',
-    run(app) { // a caption with the formula and weight under the structure
-      const { editor } = app, ids = editor.sel.size ? [...editor.full()] : null, result = analyse(editor.doc, ids);
-      if (!result.atoms) return app.ui.toast('Draw a structure first.');
-      const atoms = (ids || Object.keys(editor.doc.atoms)).filter(id => editor.doc.atoms[id]), box = bounds(editor.doc, new Set(atoms));
-      const text = `${hillText(result.f)}\nMW ${result.mw.toFixed(2)}`;
-      const caption = editor.change(doc => addObject(doc, { type: 'text', ...editor.text, align: 'center', chem: true, x: (box[0] + box[2]) / 2, y: box[3] + editor.text.size, text }).id);
-      editor.setTool({ t: 'select' });
-      editor.select([caption]);
-    },
+    run: app => addCompoundLabels(app, ['formula', 'weight']), // they follow the structure as it changes
+  },
+  {
+    id: 'structure.compound', name: kind => kind && COMPOUND_KINDS[kind] ? `Label: ${COMPOUND_KINDS[kind].toLowerCase()}` : 'Compound label', icon: 'compound',
+    run: (app, kind) => addCompoundLabels(app, [COMPOUND_KINDS[kind] ? kind : 'number']),
   },
   { id: 'structure.check', name: 'Check', icon: 'check', active: app => app.editor.check, run: app => { app.editor.check = !app.editor.check; app.editor.render(); app.ui.refresh(); } },
   { id: 'arrange.rotateLeft', name: 'Rotate left', icon: 'rotl', run: app => app.editor.turn(-90) },
   { id: 'arrange.rotateRight', name: 'Rotate right', icon: 'rotr', run: app => app.editor.turn(90) },
+  {
+    id: 'arrange.rotateBy', name: 'Rotate by…', icon: 'rotr',
+    run({ editor, ui }, value) { // the selection, or everything, about its middle; clockwise in degrees
+      if (Number.isFinite(+value) && value !== undefined && value !== '') return editor.turn(+value);
+      const { h, field, openDialog } = ui;
+      const input = h('input', { type: 'number', step: 'any', value: editor.lastTurn ?? 15, style: 'width:7em' });
+      const preset = (deg, title) => h('button', { type: 'button', className: 'btn', textContent: deg + '°', title, onclick: () => { input.value = deg; input.focus(); } });
+      const row = (label, ...buttons) => h('div', { className: 'field' }, h('label', { textContent: label }), h('div', { className: 'row' }, ...buttons));
+      const dialog = h('dialog', {},
+        h('h2', { textContent: 'Rotate by' }),
+        field('Degrees, clockwise', input),
+        h('p', { className: 'note', textContent: 'A negative angle turns the other way. Ring angles: a 6-membered ring repeats every 60°, and 30° turns it from a point on top to a side on top. A 5-membered ring repeats every 72° (inside angles 108°), and 36° turns it from point to side. A 7-membered ring repeats every 51.43° (inside angles 128.57°), and 25.71° turns it from point to side.' }),
+        row('6-membered', preset(30, 'Point on top ↔ side on top'), preset(60, 'One ring step')),
+        row('5-membered', preset(18, 'A side upright ↔ across'), preset(36, 'Point on top ↔ side on top'), preset(72, 'One ring step')),
+        row('7-membered', preset(25.71, 'Point on top ↔ side on top'), preset(51.43, 'One ring step'), preset(12.86, 'A side upright ↔ across')),
+        row('Other', preset(15, ''), preset(45, ''), preset(90, ''), preset(180, '')),
+        h('div', { className: 'actions' },
+          h('button', { className: 'btn', textContent: 'Cancel', onclick: () => dialog.close('') }),
+          h('button', { className: 'btn primary', textContent: 'Rotate', onclick: () => dialog.close('ok') })));
+      dialog.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); dialog.close('ok'); } });
+      openDialog(dialog).then(answer => {
+        const deg = parseFloat(input.value);
+        if (answer !== 'ok' || !Number.isFinite(deg)) return;
+        editor.lastTurn = deg;
+        editor.turn(deg);
+      });
+      setTimeout(() => input.select(), 0);
+    },
+  },
   { id: 'arrange.flipHorizontal', name: 'Flip horizontal', icon: 'fliph', run: app => app.editor.flip('h') },
   { id: 'arrange.flipVertical', name: 'Flip vertical', icon: 'flipv', run: app => app.editor.flip('v') },
   {
@@ -246,7 +336,7 @@ export const commands = [
       if (editor.box?.restyle) return editor.box.restyle({ color: ink });
       if (!editor.sel.size) return editor.setTool({ t: 'paint', kind: 'color', color: ink });
       const ids = editor.picked();
-      editor.change(doc => { for (const id of ids) { const x = doc.atoms[id] || doc.bonds[id] || doc.objects[id]; if (x) x.color = ink; } });
+      editor.change(doc => { for (const id of ids) { const x = doc.atoms[id] || doc.bonds[id] || doc.objects[id]; if (x) x.color = ink; else if (doc.rings[id]?.circle) { if (ink) doc.rings[id].ink = ink; else delete doc.rings[id].ink; } } });
       ui.refresh();
     },
   },
@@ -268,6 +358,28 @@ export const commands = [
       if (rings.length || shapes.length) return editor.change(doc => { rings.forEach(ring => fillRing(doc, ring, color)); shapes.forEach(id => { doc.objects[id].fill = color; }); });
       if (editor.sel.size) ui.toast('Nothing that can be filled is selected: select a whole ring or a shape.');
       editor.setTool({ t: 'paint', kind: 'ring', color });
+    },
+  },
+
+  {
+    id: 'structure.circle', name: 'Delocalization', icon: 'ring-circle',
+    run({ editor, ui }) {
+      const { doc } = editor, ids = editor.full(), rings = ringsWithin(doc, ids);
+      if (rings.length) { // a circle in each ring; drawn single bonds become a Kekulé structure underneath
+        const on = !rings.every(r => ringFill(doc, r)?.circle);
+        return editor.change(d => {
+          for (const r of rings) {
+            markRing(d, r, { circle: on, open: false });
+            if (!on) continue;
+            const adj = adjacency(d), bonds = r.map((a, i) => adj[a].find(n => n.o.id === r[(i + 1) % r.length]).b);
+            if (bonds.every(b => b.order === 1 && b.type === 'plain') && r.every(a => adj[a].every(n => n.b.order === 1))) bonds.forEach(b => { b.half = true; });
+          }
+          kekulize(d);
+        });
+      }
+      const path = openPath(doc, [...editor.picked()].filter(id => doc.bonds[id]));
+      if (path) return editor.change(d => { const old = ringFill(d, path); markRing(d, path, { circle: !old?.circle, open: true }); });
+      ui.toast('Select a whole ring for a circle, or a row of bonds (such as an allyl group) for a curve.');
     },
   },
 
@@ -305,6 +417,9 @@ export const commands = [
   { id: 'view.fitPage', name: 'Whole page', icon: 'fitp', run: app => app.editor.fitPage() },
   { id: 'view.grid', name: 'Grid', icon: 'grid', active: app => app.editor.grid, run: app => { app.editor.grid = !app.editor.grid; app.editor.render(); app.ui.refresh(); } },
   { id: 'help.shortcuts', name: 'Shortcuts', icon: 'help', run: app => app.ui.showShortcuts() },
+  { id: 'app.settings', name: 'Settings', icon: 'gear', run: app => app.ui.showSettings() },
+  { id: 'app.github', name: 'ScienceVG on GitHub', icon: 'github', run: () => window.open('https://github.com/RaphaelAlvez/ScienceVG', '_blank', 'noopener') },
+  { id: 'file.backup', name: 'Save a backup in this browser', icon: 'save', run: app => app.ui.toast(app.files.backup() ? 'A backup is kept in this browser. Find it in Settings > Backups.' : 'The browser has no room left for backups.') },
   { id: 'plugins.manage', name: 'Manage plugins', icon: 'plugin', run: app => app.ui.showPlugins() },
   { id: 'plugins.install', name: 'Install plugin', icon: 'open', run: app => app.plugins.chooseFile() },
 ];

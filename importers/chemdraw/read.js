@@ -48,6 +48,7 @@ function fromTree(root) {
   };
   const atoms = new Map(),
     bondEnds = new Map(),
+    bondZ = new Map(), // the order bonds are drawn in: one on top cuts a gap in the bonds it crosses
     bonds = [],
     items = [],
     singles = [],
@@ -180,7 +181,7 @@ function fromTree(root) {
   }
   // ChemDraw line styles and the bond types they become.
   const BOND = {
-    Bold: 'bold', Dash: 'dash', Hash: 'dash', Dot: 'dash', DashDot: 'dash', Wavy: 'wavy', WedgeBegin: 'wedge', WedgeEnd: 'wedge',
+    Bold: 'bold', Dash: 'dash', Hash: 'dash', Dot: 'dot', DashDot: 'dash', Wavy: 'wavy', WedgeBegin: 'wedge', WedgeEnd: 'wedge',
     WedgedHashBegin: 'hash', WedgedHashEnd: 'hash', HollowWedgeBegin: 'hollow', HollowWedgeEnd: 'hollow', WavyWedgeBegin: 'wavy',
     WavyWedgeEnd: 'wavy'
   };
@@ -197,7 +198,7 @@ function fromTree(root) {
     if (order === 2) {
       type = disp === 'Wavy'
         ? 'cross'
-        : disp === 'Bold' ? 'bold' : b.at.Display2 && BOND[b.at.Display2] === 'dash' || type === 'dash' ? 'dash' : 'plain';
+        : disp === 'Bold' ? 'bold' : b.at.Display2 && ['dash', 'dot'].includes(BOND[b.at.Display2]) ? BOND[b.at.Display2] : type === 'dash' || type === 'dot' ? type : 'plain';
     }
     if (order === 3) type = 'plain';
     const made = addBond(doc, flip ? B.id : A.id, flip ? A.id : B.id, {
@@ -208,6 +209,7 @@ function fromTree(root) {
       hl: color(b.at.highlightColor)
     });
     if (num === 1.5) made.half = true;
+    bondZ.set(made.id, +b.at.Z || 0);
     bondEnds.set(b.at.id, [A.id, B.id]);
     bonds.push(dist(A, B));
     const s = ['LabelSize', 'LabelFont', 'BondLength', 'LineWidth', 'BoldWidth', 'BondSpacing', 'HashSpacing', 'MarginWidth'].map(k => ctx[k])
@@ -571,6 +573,8 @@ function fromTree(root) {
     }
     addObject(doc, o);
   }
+
+  doc.bonds = Object.fromEntries(Object.entries(doc.bonds).sort(([p], [q]) => (bondZ.get(p) || 0) - (bondZ.get(q) || 0)));
 
   /* ---- style and page ---- */
   const st = [...styles.values()].sort((a, b) => b.n - a.n)[0]?.ctx || base, S = doc.style;

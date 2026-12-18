@@ -10,6 +10,7 @@ export function copyAsItems(app) {
     { label: `Picture (PNG, ${dpi} dpi)`, icon: 'image', run: () => app.run('edit.copyAs png') },
     { label: 'ChemDraw (editable structures)', icon: 'ring-a', run: () => app.run('edit.copyAs chemdraw') },
     { label: 'SVG code', icon: 'code', run: () => app.run('edit.copyAs svg') },
+    { label: 'Structure as text', icon: 'formula', items: () => [...app.registry.descriptors.values()].map(d => ({ label: d.name, run: () => app.run(`edit.copyAs ${d.id}`) })) },
     null,
     { label: 'Picture resolution', items: () => RESOLUTIONS.map(d => ({ label: `${d} dpi`, checked: d === dpi, run: () => files.setCopyOptions({ dpi: d }) })) },
     { label: 'Transparent picture background', checked: transparent, run: () => files.setCopyOptions({ transparent: !transparent }) },

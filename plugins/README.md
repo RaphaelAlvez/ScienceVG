@@ -45,7 +45,10 @@ An installed plugin must be a single file and cannot use relative `import`s. Use
 | `app.addCommand({ id, name, icon, run })` | A button on the Plugins tab. |
 | `app.addTool({ id, buttons, click, drag, ... })` | A drawing tool. See [tools/README.md](../tools/README.md). |
 | `app.addImporter({ ... })`, `app.addExporter({ ... })` | File formats. See [importers/README.md](../importers/README.md). |
+| `app.addDescriptor({ id, name, text(app, part) })` | A line in Home > Copy as > Structure as text. `part` holds the selected structures with their groups drawn out; return the text to copy (it may be a promise). `app.core.descriptors.toSmiles(part)` gives its SMILES. |
 | `app.addAbbreviation({ name, title, category, smiles })` | See [abbreviations/README.md](../abbreviations/README.md). |
+| `app.addTab({ id, name, when, groups })` | A ribbon tab that appears while `when(app)` is true, for example while your objects are selected. `groups` is a list of `{ title, items }`, and the items are command ids. Commands on such a tab are not repeated on the Plugins tab. |
+| `app.addRule({ id, fix(doc, before) })` | Runs after every edit, also while dragging, inside the same undo step. `before` is the drawing before the edit. Use it to keep your objects in order, as `tlc.js` does with its plates. |
 | `app.addShortcut(keys, action, where)` | `where` is `always`, `onAtoms`, `onBonds` or `onCanvas`. See [shortcuts.js](../shortcuts.js). |
 | `app.run(action)` | Run any command, such as `app.run('structure.clean')`. |
 | `app.editor` | The canvas. See below. |
@@ -57,11 +60,14 @@ The parts of `app.editor` you will use most:
 - `editor.doc` is the drawing. Read it freely; its layout is described in [`src/core/model.js`](../src/core/model.js).
 - `editor.change(doc => { ... })` edits it as one undo step. Always change the drawing this way.
 - `editor.selected('atoms')` lists the selected atoms (also `'bonds'` and `'objects'`). `editor.select(ids)` changes the selection.
+- Any object can carry `data`, plain JSON of your own (at most 4000 characters), and `link`, the id of another object. Both are saved with the drawing, and `link` follows when ids change on copy and paste.
 - `editor.addEventListener('change', ...)` runs after every edit. `'select'`, `'tool'` and `'view'` work the same way.
 
 ## Examples
 
 - [`number-atoms.js`](number-atoms.js): a command with a shortcut.
 - [`measure.js`](measure.js): a drawing tool.
-- [`tlc.js`](tlc.js): a window with a live preview that adds shapes and captions to the drawing.
+- [`tlc.js`](tlc.js): objects linked with `data` and `link`, kept in order by a rule, with a tab of their own.
+- [`pubchem.js`](pubchem.js): looks things up on the web and adds structures through the Molfile importer.
+- [`import-text.js`](import-text.js): draws structures from SMILES with the core SMILES reader and fragment layout, and from Molfiles, names or InChI.
 - [`hrms.js`](hrms.js): a calculation with its own data table (isotope masses and abundances from NIST; the sources are at the top of the file).

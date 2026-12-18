@@ -1,4 +1,5 @@
 // Starts the program: registers the built-in features, creates the canvas, and builds the window around it.
+import { insertPicture } from '../app/picture.js';
 import { setUsedColors } from './menus.js';
 import { documentColors } from '../core/model.js';
 import { builtins } from '../generated/contents.js'; // made by build.mjs from tools/, importers/, plugins/ and abbreviations/
@@ -14,6 +15,9 @@ import { $, h, field } from './dom.js';
 import { toast, confirmBox, ask, chooseDrawing, openDialog } from './dialogs.js';
 import { showShortcuts } from './shortcuts-dialog.js';
 import { showPlugins } from './plugins-dialog.js';
+import { showSettings } from './settings-dialog.js';
+import { Settings } from '../app/settings.js';
+import { compoundTextFor } from '../app/compounds.js';
 import { showAbbreviations } from './abbreviations-dialog.js';
 import { buildRibbon } from './ribbon.js';
 import { buildPalette } from './palette.js';
@@ -23,9 +27,10 @@ import { buildDocTabs } from './doc-tabs.js';
 import { drawPane } from './properties.js';
 import { listenToKeys } from './keyboard.js';
 import { listenToRightClicks } from './context-menu.js';
+import { setUpInstall } from '../app/install.js';
 
 /** The program as a whole. Commands and plugins receive this object. */
-const app = { version: '0.2.0', core, registry: new Registry() };
+const app = { version: '0.2.0', core, registry: new Registry(), settings: new Settings() };
 /** Run a command or pick a tool by its id, such as app.run('atom.label OMe'). */
 app.run = (action, extra) => {
   const found = app.registry.action(action);
@@ -36,17 +41,20 @@ app.run = (action, extra) => {
 registerBuiltins(app.registry, builtins, shortcuts);
 loadOwnAbbreviations();
 app.editor = new Editor($('#stage'), $('#scroller'), app.registry);
+app.editor.compoundText = compoundTextFor(app);
 app.ui = {
   toast, ask, chooseDrawing, confirm: confirmBox, refresh, openDialog, h, field,
   showShortcuts: () => showShortcuts(app),
   showPlugins: () => showPlugins(app),
   showAbbreviations: () => showAbbreviations(app),
+  showSettings: section => showSettings(app, section),
 };
 app.files = new Files(app);
 app.plugins = new Plugins(app);
 
 /* =================== the window =================== */
 const parts = [buildRibbon(app), buildPalette(app), buildBars(app), buildRulers(app)]; // each has a refresh function
+setUpInstall(app, $('#titleright'));
 let waiting = false;
 /** Bring buttons, panes and bars up to date. Several requests in a row lead to one refresh. */
 function refresh() {
@@ -69,11 +77,12 @@ addEventListener('drop', async e => {
   const file = e.dataTransfer.files[0];
   if (!file) return;
   if (/\.m?js$/i.test(file.name)) app.plugins.install(file);
+  else if (/^image\/(?!svg)/.test(file.type)) insertPicture(app, file); // photos and screenshots go in as pictures
   else app.files.read(file);
 });
 
 app.plugins.start(builtins.plugins).then(() => app.editor.render()); // a plugin may have added abbreviations
-app.files.recover();
+if (!app.files.recover()) app.files.show(app.settings.newDoc(), 'Drawing1');
 buildDocTabs(app);
 setUsedColors(() => documentColors(app.editor.doc));
 refresh();

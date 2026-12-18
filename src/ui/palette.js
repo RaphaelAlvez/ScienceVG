@@ -10,12 +10,12 @@ import { isCurrentTool } from './ribbon.js';
 const group = (name, ...ids) => ({ name, ids });
 
 const ROWS = [
-  ['select', 'lasso', 'text', 'erase'],
-  ['bond.single', 'bond.double', 'bond.triple', 'bond.dash', 'bond.wedge', 'bond.hash', 'bond.bold', 'bond.hollow', 'bond.wavy', 'bond.dative'],
+  ['select', 'lasso', 'text', 'erase', 'homolysis'],
+  ['bond.single', 'bond.double', 'bond.triple', 'bond.dash', 'bond.dot', 'bond.wedge', 'bond.hash', 'bond.bold', 'bond.hollow', 'bond.wavy', 'bond.dative'],
   ['chain', 'ring.benzene', 'ring.3', 'ring.4', 'ring.5', 'ring.6', 'ring.7', 'ring.chair'],
   [
     group('Arrows', 'arrow.forward', 'arrow.open', 'arrow.resonance', 'arrow.equilibrium', 'arrow.reversible', 'arrow.retro', 'arrow.dashed', 'arrow.failed', 'arrow.curved', 'arrow.fishhook'),
-    group('Charges and electrons', 'charge.plus', 'charge.minus', 'charge.circledPlus', 'charge.circledMinus', 'electrons.radical', 'electrons.lone'),
+    group('Charges and electrons', 'charge.plus', 'charge.minus', 'charge.circledPlus', 'charge.circledMinus', 'electrons.radical', 'electrons.lone', 'partial.plus', 'partial.minus'),
     group('Brackets', 'bracket.square', 'bracket.round', 'bracket.curly', 'bracket.round-left', 'bracket.round-right', 'bracket.square-left', 'bracket.square-right'),
     group('Shapes', 'shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'),
   ],

@@ -13,8 +13,8 @@ export function buildBars(app) {
     return el;
   };
   $('#qat').innerHTML = LOGO;
-  $('#qat').append(quick('file.save'), quick('edit.undo'), quick('edit.redo'));
-  $('#titleright').append(quick('help.shortcuts'));
+  $('#qat').append(quick('app.github'), h('span', { className: 'sep' }), quick('file.save'), quick('edit.undo'), quick('edit.redo'));
+  $('#titleright').append(quick('app.settings'), quick('help.shortcuts'));
 
   const showName = () => {
     $('#docname').innerHTML = `${esc(files.name)} <small>${files.dirty ? '· Unsaved changes' : ''}</small>`;

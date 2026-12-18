@@ -20,9 +20,15 @@ export function toSVG(doc, { page = false, pad = 4, title = 'Drawing', backgroun
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}pt" height="${h}pt" viewBox="${x} ${y} ${w} ${h}">
 <title>${esc(title)}</title>
 <metadata><scvg:document xmlns:scvg="${NS}" encoding="json">${esc(JSON.stringify(doc))}</scvg:document></metadata>
-${carried ? `<defs><path id="${carried}" d="M0 0"/></defs>\n` : ''}${background ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${esc(background)}"/>\n` : ''}${renderDoc(doc, { embed: true }).replace(/(<g id="mol)/g, '\n$1')}
+${carried ? `<defs><path id="${carried}" d="M0 0"/></defs>\n` : ''}${originals(doc)}${background ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${esc(background)}"/>\n` : ''}${renderDoc(doc, { embed: true }).replace(/(<g id="mol)/g, '\n$1')}
 </svg>
 `;
+}
+
+/** The originals of edited pictures, kept out of sight so the edits can be changed again after opening the file. */
+function originals(doc) {
+  const keys = [...new Set(Object.values(doc.objects).filter(o => o.kind === 'image' && o.orig && imageData(o.orig)).map(o => o.orig))];
+  return keys.length ? `<defs>${keys.map(k => `<image id="original-${k}" width="1" height="1" href="${esc(imageData(k))}"/>`).join('')}</defs>\n` : '';
 }
 
 /** Read the editable drawing back from an SVG file made by toSVG(). */

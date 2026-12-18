@@ -15,10 +15,12 @@ const I = {
   'bond-plain-1': `<path d="M5 18L19 6"/>`, 'bond-plain-2': `<path d="M4 16L17 5M7.500 19.500l13-11"/>`, 'bond-plain-3': `<path d="M3 14.500L15.500 4M5.500 17.500L18.500 6.500M8.500 20.500L21 10"/>`,
   'bond-wedge-1': fill('M4.500 19L17 4.500l4 4.500z'), 'bond-hollow-1': `<path d="M4.500 19L17 4.500l4 4.500z"/>`,
   'bond-hash-1': `<path d="M5.500 17.500l.8.900M8 14.800l1.600 1.800M10.500 12l2.400 2.800M13 9.300l3.200 3.700M15.500 6.500l4 4.600"/>`,
-  'bond-bold-1': `<path d="M5 18L19 6" stroke-width="4"/>`, 'bond-dash-1': `<path d="M4.500 18.500L19.500 5.500" stroke-dasharray="3 2.400"/>`,
+  'bond-bold-1': `<path d="M5 18L19 6" stroke-width="4"/>`, 'bond-dash-1': `<path d="M4.500 18.500L19.500 5.500" stroke-dasharray="3 2.400"/>`, 'bond-dot-1': `<path d="M4.500 18.500L19.500 5.500" stroke-width="2.400" stroke-dasharray="0 4.200"/>`,
   'bond-wavy-1': `<path d="M4 19c0-3 3-1 3-4s3-1 3-4 3-1 3-4 3-1 3.500-4"/>`, 'bond-dative-1': `<path d="M4.500 19L15 9"/>${fill('M20 4.500l-8 3 5 5z')}`,
   'ring-3': ring(3), 'ring-4': ring(4, -45), 'ring-5': ring(5), 'ring-6': ring(6), 'ring-7': ring(7), 'ring-8': ring(8, -67.5),
-  'ring-a': ring(6) + `<path d="M12 6.600l4.700 2.700M16.700 14.700L12 17.400M7.300 14.700V9.300"/>`, 'ring-chair': `<path d="M2 16l4-8 6.500 2.500L22 8l-4 8-6.500-2.500z"/>`,
+  'delta-plus': letter('δ', 'currentColor', 15, 9) + letter('+', 'currentColor', 11, 18, 11), 'delta-minus': letter('δ', 'currentColor', 15, 9) + letter('−', 'currentColor', 11, 18, 11),
+  compound: `<path d="M12 2.500l4.800 2.800v5.400L12 13.500l-4.800-2.800V5.300z"/><path d="M10.500 17.500l2-1.300V22" stroke-width="2"/>`,
+  'ring-circle': ring(6) + `<circle cx="12" cy="12" r="3.600"/>`, 'ring-a': ring(6) + `<path d="M12 6.600l4.700 2.700M16.700 14.700L12 17.400M7.300 14.700V9.300"/>`, 'ring-chair': `<path d="M2 16l4-8 6.500 2.500L22 8l-4 8-6.500-2.500z"/>`,
   plus: `<path d="M12 5.500v13M5.500 12h13" stroke-width="2"/>`, minus: `<path d="M5.500 12h13" stroke-width="2"/>`,
   'plus-circle': `<circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8" stroke="${A}"/>`, 'minus-circle': `<circle cx="12" cy="12" r="8"/><path d="M8 12h8" stroke="${A}"/>`,
   radical: letter('C', 'currentColor', 15, 10) + `<circle cx="19" cy="9" r="2" fill="${A}" stroke="none"/>`, lone: letter('O', 'currentColor', 14, 12, 20) + `<circle cx="9.500" cy="5" r="1.700" fill="${A}" stroke="none"/><circle cx="14.500" cy="5" r="1.700" fill="${A}" stroke="none"/>`,
@@ -50,6 +52,15 @@ const I = {
   library: `<rect x="4" y="4" width="7" height="7"/><rect x="13.500" y="4" width="7" height="7" fill="${A}" stroke="none"/><rect x="4" y="13.500" width="7" height="7"/><rect x="13.500" y="13.500" width="7" height="7"/>`,
   grid: `<path d="M4 4h16v16H4zM4 9.300h16M4 14.700h16M9.300 4v16M14.700 4v16"/>`, ruler: `<path d="M2.500 8h19v8h-19zM6.500 8v3M10.500 8v4M14.500 8v3M18.500 8v4"/>`, pane: `<rect x="3.500" y="5" width="17" height="14"/><path d="M14.500 5v14" stroke="${A}"/>`,
   open: `<path d="M3.500 19V5H10l2 2.500h7V10M3.500 19L7 10h14.500L18 19z"/>`, image: `<rect x="3.500" y="5" width="17" height="14"/><circle cx="8.500" cy="9.500" r="1.600" fill="${A}" stroke="none"/><path d="M4 17l5-4.500 3.500 3 3.500-4.500 4.500 5"/>`, print: `<path d="M7 8V3.500h10V8M7 17H3.500V8h17v9H17M7 13.500h10v7H7z"/>`, close: `<path d="M14.500 5l-7 7 7 7M8 12h12"/>`, help: `<circle cx="12" cy="12" r="9"/>${letter('?', 'currentColor', 13, 12, 16.700)}`, name: `<path d="M4 20l1-4.500L16 4.500 19.500 8 8.500 19z"/>`,
+  // pictures
+  adjust: `<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor" stroke="none"/>`,
+  crop: `<path d="M7 3v14h14M3 7h14v14"/>`,
+  grey: `<rect x="3.5" y="5" width="17" height="14"/><path d="M3.5 19L9 12l4 4 3-3 4.5 6z" fill="#888" stroke="none"/><circle cx="15.5" cy="9" r="1.6" fill="#888" stroke="none"/>`,
+  clearwhite: `<rect x="3.5" y="5" width="17" height="14" stroke-dasharray="2.5 2"/><path d="M7 16l3.5-4.5 2.5 3 2-2 3 3.5z" fill="${A}" stroke="none"/>`,
+  reset: `<path d="M5 12a7 7 0 107-7H8M8 2L5 5l3 3"/>`,
+  gear: `<path d="M21.11 10.15L21.11 13.85L18.64 14.20L18.26 15.14L19.75 17.14L17.14 19.75L15.14 18.26L14.20 18.64L13.85 21.11L10.15 21.11L9.80 18.64L8.86 18.26L6.86 19.75L4.25 17.14L5.74 15.14L5.36 14.20L2.89 13.85L2.89 10.15L5.36 9.80L5.74 8.86L4.25 6.86L6.86 4.25L8.86 5.74L9.80 5.36L10.15 2.89L13.85 2.89L14.20 5.36L15.14 5.74L17.14 4.25L19.75 6.86L18.26 8.86L18.64 9.80Z"/><circle cx="12" cy="12" r="3"/>`,
+  // GitHub's mark, used only to link to the project on GitHub
+  github: `<path fill="currentColor" stroke="none" d="M12 .3a12 12 0 00-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2 0 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6 0-3.2 0 0 1-.3 3.4 1.2a11.5 11.5 0 016 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8 0 3.2.9.8 1.3 1.9 1.3 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1 .9 2.2v3.3c0 .3.1.7.8.6A12 12 0 0012 .3"/>`,
 };
 /** Markup for an icon: one of the names above, or your own SVG markup on a 24 x 24 grid. */
 export const icon = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${n?.startsWith('<') ? n : I[n] || I.plugin}</svg>`;

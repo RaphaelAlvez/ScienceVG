@@ -3,7 +3,7 @@ import { atomNear } from '../core/edit.js';
 import { adjacency, findRings } from '../core/model.js';
 import { samplePath } from '../core/path.js';
 import { arrowPoints } from '../core/arrow.js';
-import { layoutLabel, objectBox, bracketText } from '../core/render.js';
+import { layoutLabel, objectBox, bracketText, delocalBonds } from '../core/render.js';
 import { middle, segmentDistance, insidePolygon } from './geometry.js';
 
 /** The atom, bond or object at a point: { type, id } or null. `k` is screen pixels per point. */
@@ -29,6 +29,9 @@ export function hitTest(doc, p, k) {
     const d = segmentDistance(p, doc.atoms[b.a], doc.atoms[b.b]);
     if (d < reach) { reach = d; best = b; }
   }
+  // 2½. An aromatic circle or a delocalized curve, if nearer than any bond: it stands for its atoms and bonds
+  const deloc = delocalAt(doc, p, Math.max(L * 0.12, 4 / k));
+  if (deloc && (!best || deloc.dist < reach)) return { type: 'deloc', id: deloc.id, atoms: deloc.atoms };
   if (best) return { type: 'bond', id: best.id };
   // 3. The topmost arrow, shape, picture or caption.
   const object = Object.values(doc.objects).reverse().find(o => hitObject(doc, o, p, 4 / k));
@@ -63,6 +66,25 @@ export function bracketTextAt(doc, o, p, reach = 0, empty = false) {
     if (p.x > x0 - reach && p.x < x1 + reach && p.y > box[1] - reach && p.y < box[3] + reach) return which;
   }
   return null;
+}
+
+/** The circle or delocalized curve nearest a point within reach, from doc.rings, with its distance (dist), or null. */
+export function delocalAt(doc, p, reach) {
+  const st = doc.style, sep = st.bondLength * st.bondSpacing / 100;
+  let found = null;
+  const near = (r, d) => { if (d < reach) { reach = d; found = { ...r, dist: d }; } };
+  for (const r of Object.values(doc.rings)) {
+    if (!r.circle || !r.atoms.every(i => doc.atoms[i])) continue;
+    const P = r.atoms.map(i => doc.atoms[i]);
+    const cx = P.reduce((s, q) => s + q.x, 0) / P.length, cy = P.reduce((s, q) => s + q.y, 0) / P.length;
+    if (!r.open) {
+      const mids = P.map((q, i) => { const o = P[(i + 1) % P.length]; return Math.hypot((q.x + o.x) / 2 - cx, (q.y + o.y) / 2 - cy); });
+      near(r, Math.abs(Math.hypot(p.x - cx, p.y - cy) - Math.max(sep, Math.min(...mids) - sep * 1.4)));
+      continue;
+    }
+    for (const b of delocalBonds(doc, r)) near(r, segmentDistance(p, b.start, b.end)); // the curve, roughly
+  }
+  return found;
 }
 
 /** The smallest ring around a point. */

@@ -1,7 +1,7 @@
 // ScienceVG document -> CDXML, ChemDraw's text format.
 import { ELEMENTS, parseLabel, orientUnits } from '../../src/core/chem.js';
 import { adjacency, hCount, components, FONTS } from '../../src/core/model.js';
-import { layoutLabel, layoutText, textWidth, markSpots, atomColor, chargeOf, esc } from '../../src/core/render.js';
+import { layoutLabel, layoutText, textWidth, markSpots, atomColor, chargeOf, esc, crossings } from '../../src/core/render.js';
 import { imageData, fromBase64 } from '../../src/core/images.js';
 import { pathPoints } from '../../src/core/path.js';
 import { arrowCurve } from '../../src/core/arrow.js';
@@ -40,17 +40,25 @@ export function toCDXML(doc, title = 'Drawing') {
     run = (t, face, size, font, c) => t ? tag('s', { font: fontId(font), size: f2(size), face: face || undefined, color: col(c) ?? 0 }, esc(t)) : '';
   let out = '';
   for (const o of Object.values(doc.objects)) if (o.back) out += object(o);
+  // Bonds keep their order, so ChemDraw puts the same bond on top where two cross, and leaves a gap in the other.
+  const bondBase = z, bondOrder = new Map(Object.keys(doc.bonds).map((k, i) => [k, i])), over = crossings(doc), crossing = new Map();
+  z += bondOrder.size;
+  for (const [under, tops] of over) for (const t of tops) {
+    (crossing.get(under) || crossing.set(under, []).get(under)).push(t.id);
+    (crossing.get(t.id) || crossing.set(t.id, []).get(t.id)).push(under);
+  }
   for (const comp of components(doc, adj)) {
     let body = '';
     const bonds = new Set(comp.flatMap(i => adj[i].map(m => m.b)));
     for (const i of comp) body += atom(doc.atoms[i]);
     for (const b of bonds) body += tag('b', {
-      id: id(b.id), Z: z++, B: id(b.a), E: id(b.b), color: col(b.color), highlightColor: col(b.hl),
+      id: id(b.id), Z: bondBase + bondOrder.get(b.id), B: id(b.a), E: id(b.b), color: col(b.color), highlightColor: col(b.hl),
       Order: b.type === 'dative' ? 'dative' : b.order > 1 ? b.order : undefined,
       Display: {
         wedge: 'WedgeBegin', hash: 'WedgedHashBegin', hollow: 'HollowWedgeBegin', bold: 'Bold',
-        dash: b.order > 1 ? undefined : 'Dash', wavy: 'Wavy', cross: 'Wavy'
-      }[b.type], Display2: b.type === 'dash' && b.order > 1 ? 'Dash' : undefined, DoublePosition: { c: 'Center', l: 'Left', r: 'Right' }[b.pos],
+        dash: b.order > 1 ? undefined : 'Dash', dot: b.order > 1 ? undefined : 'Dot', wavy: 'Wavy', cross: 'Wavy'
+      }[b.type], Display2: (b.type === 'dash' || b.type === 'dot') && b.order > 1 ? (b.type === 'dot' ? 'Dot' : 'Dash') : undefined, DoublePosition: { c: 'Center', l: 'Left', r: 'Right' }[b.pos],
+      CrossingBonds: crossing.get(b.id)?.map(id).join(' '),
     });
     const has = new Set(comp);
     for (const r of Object.values(doc.rings))

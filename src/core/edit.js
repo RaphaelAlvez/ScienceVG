@@ -1,7 +1,7 @@
 // Editing operations on a document. No DOM and no interaction state.
-import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing, captionsOn } from './model.js';
+import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing, markRing, captionsOn, findRings, placeCentres } from './model.js';
 import { parseLabel } from './chem.js';
-import { bounds, objectBox, layoutText, textLeft, doubleSide, chargeOf } from './render.js';
+import { bounds, objectBox, layoutText, textLeft, doubleSide, chargeOf, crossings, placeSpots, markItems } from './render.js';
 import { setPath, pathPoints } from './path.js';
 import { mirrorHeads, arrowMiddle } from './arrow.js';
 
@@ -162,7 +162,7 @@ export function mergeOverlaps(doc, moved) {
 function fuseAtom(doc, id, t) {
     const a = doc.atoms[id];
     if (t.el === 'C' && !t.label && (a.el !== 'C' || a.label))
-      for (const k of ['el', 'label', 'charge', 'h', 'show', 'radical', 'lone', 'isotope']) t[k] = a[k];
+      for (const k of ['el', 'label', 'charge', 'h', 'show', 'radical', 'lone', 'isotope', 'ox', 'brackets']) t[k] = a[k];
     t.hl ||= a.hl;
     for (const r of Object.values(doc.rings)) r.atoms = r.atoms.map(i => i === id ? t.id : i);
     for (const o of captionsOn(doc, new Set([id]))) o.on = t.id;
@@ -206,6 +206,11 @@ export function joinAtoms(doc, id1, id2) {
 export function transform(doc, ids, fn, { scale = 1, mirror = false } = {}) {
   for (const id of ids) {
     const a = doc.atoms[id], o = doc.objects[id], b = doc.bonds[id];
+    if (a?.spots) { // dots and lone pairs turn and mirror with the atom
+      const c = fn(a);
+      a.spots = a.spots.map(d => { const q = fn({ x: a.x + Math.cos(d * DEG), y: a.y + Math.sin(d * DEG) }); return Math.round(Math.atan2(q.y - c.y, q.x - c.x) / DEG * 10) / 10; });
+    }
+    if (a?.qAt) { const c = fn(a), q = fn({ x: a.x + a.qAt.x, y: a.y + a.qAt.y }); a.qAt = { x: q.x - c.x, y: q.y - c.y }; }
     if (a) Object.assign(a, fn(a));
     if (o) {
       if (o.type === 'text') {
@@ -257,8 +262,9 @@ export function insert(doc, sub, dx = 0, dy = 0, k = 1) {
     ids.add(map[rest.id]);
   }
   for (const b of Object.values(sub.bonds))
-    ids.add(addBond(doc, map[b.a], map[b.b], { order: b.order, type: b.type, pos: b.pos, color: b.color, hl: b.hl }).id);
-  for (const r of Object.values(sub.rings)) fillRing(doc, r.atoms.map(a => map[a]), r.color);
+    ids.add(addBond(doc, map[b.a], map[b.b], { order: b.order, type: b.type, pos: b.pos, color: b.color, hl: b.hl, ...(b.pin && { pin: Object.fromEntries(Object.entries(b.pin).map(([k, v]) => [map[k], v])) }) }).id);
+  for (const a of Object.values(sub.atoms)) if (a.centre) doc.atoms[map[a.id]].centre = a.centre.map(i => map[i]).filter(Boolean);
+  for (const r of Object.values(sub.rings)) markRing(doc, r.atoms.map(a => map[a]), { color: r.color, circle: r.circle, open: r.open, ...(r.line && { line: r.line }), ...(r.ink && { ink: r.ink }), ...(r.flip && { flip: true }) });
   for (const o of Object.values(sub.objects)) {
     const c = addObject(doc, o);
     map[o.id] = c.id;
@@ -267,6 +273,7 @@ export function insert(doc, sub, dx = 0, dy = 0, k = 1) {
     for (const p of ['y', 'y1', 'y2']) if (p in c) c[p] = c[p] * k + dy;
   }
   for (const o of Object.values(sub.objects)) if (o.on) doc.objects[map[o.id]].on = map[o.on] || null;
+  for (const o of Object.values(sub.objects)) { const c = doc.objects[map[o.id]]; if (c.compound) c.compound = doc.atoms[c.on] ? { ...c.compound } : undefined; } // a label copied without its structure is plain text
   renameGroups(doc, ids);
   return ids;
 }
@@ -283,6 +290,21 @@ export function alignText(o, align) {
 const anchor = (doc, id) => doc.atoms[id] || (doc.objects[id]?.type === 'arrow' ? arrowMiddle(doc.objects[id]) : null);
 
 /** After any edit: captions that did not move by themselves follow the atom or arrow they belong to. */
+/**
+ * After an edit: atoms that got or lost a dot, lone pair or charge, or a bond, have them placed again on free sides.
+ * The others keep where they are, including where the user dragged them.
+ */
+export function respot(before, doc) {
+  let adj = null;
+  for (const a of Object.values(doc.atoms)) {
+    if (!a.radical && !a.lone && !a.charge && !a.spots) continue;
+    adj ||= adjacency(doc);
+    const old = before.atoms[a.id], count = (x, list) => list.filter(b => b.a === x || b.b === x).length;
+    const key = x => x && [x.radical, x.lone, x.charge, x.circled, x.label, x.el].join();
+    if (!old || key(old) !== key(a) || count(a.id, Object.values(before.bonds)) !== adj[a.id].length || !a.spots && markItems(a, null).length) placeSpots(doc, a, adj[a.id]);
+  }
+}
+
 export function followHosts(before, doc) {
   for (const o of Object.values(doc.objects)) {
     const old = o.on && before.objects[o.id];
@@ -414,10 +436,31 @@ function inCycle(adj, from, to, bond) {
  * straight triple bonds, and each ring system moved as one rigid piece. Relaxing alone leaves long chains slowly
  * curving, because small errors at each atom add up.
  */
-function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
+function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L, opts, ref = null) {
   const R = Object.fromEntries(comp.map(id => [id, { id, x: doc.atoms[id].x, y: doc.atoms[id].y }])); // the relaxed shape
   const dirR = (u, v) => ang(R[u], R[v]), at = id => doc.atoms[id], dir = (u, v) => ang(at(u), at(v));
   const norm = t => Math.atan2(Math.sin(t), Math.cos(t));
+  const snap = (t, step = opts.step) => { const s = Math.round(t / (step * DEG)) * step * DEG; return Math.abs(norm(t - s)) <= opts.tolerance * DEG + 1e-9 ? s : t; };
+  /**
+   * Where the bonds out of a ring atom go (GR-4.2): into the widest gap between its ring bonds, one on the bisector,
+   * two 60° apart about it, more spread evenly. `pos` gives positions (relaxed or placed). Returns { neighbour: direction }.
+   */
+  const outward = (u, pos, snapped) => {
+    const ring = adj[u].filter(n => inRing.has(n.b.id)).map(n => ang(pos(u), pos(n.o.id))).sort((p, q) => p - q);
+    const ext = adj[u].filter(n => !inRing.has(n.b.id)).map(n => n.o.id), out = {};
+    if (!ext.length || !ring.length) return out;
+    let start = ring[ring.length - 1], gap = 2 * Math.PI - (ring[ring.length - 1] - ring[0]);
+    for (let i = 1; i < ring.length; i++) if (ring[i] - ring[i - 1] > gap) { gap = ring[i] - ring[i - 1]; start = ring[i - 1]; }
+    if (ring.length === 1) gap = 2 * Math.PI;
+    let mid = start + gap / 2;
+    if (snapped) mid = snap(mid);
+    const k = ext.length, spread = k === 2 && opts.ringPairs60 && gap > 150 * DEG ? 30 * DEG : gap / (k + 1) * (k - 1) / 2;
+    const dirs = k === 1 ? [mid] : ext.map((_, i) => mid - spread + 2 * spread * i / (k - 1));
+    // keep the side each substituent was drawn on
+    const order = [...ext].sort((p, q) => norm(dirR(u, p) - mid) - norm(dirR(u, q) - mid));
+    order.forEach((v, i) => { out[v] = dirs[i]; });
+    return out;
+  };
   // ring systems: atoms joined by ring bonds
   const unitOf = {};
   for (const id of comp) if (ringAtoms.has(id) && !unitOf[id]) {
@@ -435,10 +478,10 @@ function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
     }
   };
   // start from the biggest ring system, or else from the atom with the most bonds
-  const units = [...new Set(Object.values(unitOf))].sort((a, b) => b.length - a.length);
+  const units = [...new Set(Object.values(unitOf))].sort((a, b) => (ref && b.includes(ref[0])) - (ref && a.includes(ref[0])) || b.length - a.length);
   if (units.length) placeUnit(units[0], units[0][0], R[units[0][0]].x, R[units[0][0]].y, 0, null);
   else {
-    const root = [...comp].sort((a, b) => adj[b].length - adj[a].length)[0], first = adj[root][0].o.id, t = dirR(root, first);
+    const root = [...comp].sort((a, b) => adj[b].length - adj[a].length)[0], first = adj[root][0].o.id, t = snap(dirR(root, first), 30);
     put(first, R[root].x + Math.cos(t) * L, R[root].y + Math.sin(t) * L, 0, root); // one bond as drawn, then the rest from it
     put(root, R[root].x, R[root].y, 0, first);
     queue.reverse();
@@ -447,8 +490,11 @@ function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
     const u = queue.shift(), p = parent[u], nb = adj[u].map(n => n.o.id), kids = nb.filter(v => !placed.has(v));
     if (!kids.length) continue;
     const want = {}; // the direction of each new bond
-    if (unitOf[u] || p == null || adj[u].length > 4) { // keep the relaxed directions, turned with the atom
-      for (const v of kids) want[v] = dirR(u, v) + turn[u];
+    if (unitOf[u]) { // a ring atom: its substituents point out of the ring
+      const out = outward(u, at, true);
+      for (const v of kids) want[v] = out[v] ?? snap(dirR(u, v) + turn[u]);
+    } else if (p == null || adj[u].length > 4) { // keep the relaxed directions, turned with the atom
+      for (const v of kids) want[v] = snap(dirR(u, v) + turn[u]);
     } else if (isLinear(u)) {
       for (const v of kids) want[v] = dir(u, p) + Math.PI;
     } else if (adj[u].length <= 3) {
@@ -462,6 +508,9 @@ function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
         const side = t => Math.sign(Math.cos(back) * Math.sin(t) - Math.sin(back) * Math.cos(t));
         const gSide = Math.sign(Math.cos(back) * (at(g).y - at(u).y) - Math.sin(back) * (at(g).x - at(u).x));
         pick = options.find(t => side(t) !== gSide) ?? options[0];
+      } else if (opts.outward) { // a side chain bends away from the rest of the molecule
+        const away = t => { let s = 0; for (const id of placed) if (id !== u) { const q = at(id), d = Math.hypot(q.x - at(u).x - Math.cos(t) * L, q.y - at(u).y - Math.sin(t) * L); s += 1 / (d * d + 1); } return -s; };
+        pick = away(options[0]) >= away(options[1]) ? options[0] : options[1];
       } else pick = norm(dirR(u, main) - dirR(u, p)) > 0 ? options[0] : options[1]; // keep the side it was drawn on
       want[main] = pick;
       for (const v of kids) if (v !== main) want[v] = pick === options[0] ? options[1] : options[0];
@@ -473,18 +522,52 @@ function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
     }
     for (const v of kids) {
       const x = at(u).x + Math.cos(want[v]) * L, y = at(u).y + Math.sin(want[v]) * L;
-      if (unitOf[v]) placeUnit(unitOf[v], v, x, y, norm(want[v] + Math.PI - dirR(v, u)), u); // the ring's bond back points at u
+      if (unitOf[v]) placeUnit(unitOf[v], v, x, y, norm(want[v] + Math.PI - (outward(v, id => R[id])[u] ?? dirR(v, u))), u); // the ring's bond back points at u
       else put(v, x, y, norm(want[v] - dirR(u, v)), u);
     }
   }
 }
 
+/**
+ * Settings of Clean up (see the IUPAC recommendations of 2008, GR-3 and GR-4):
+ * step: bonds out of rings and chain starts point in multiples of this angle (15 or 30°), when within `tolerance` of one;
+ * regularRings: rings become regular polygons, fused rings share their bonds exactly;
+ * ringPairs60: two substituents on one ring atom are 60° apart (GR-4.2.3), not spread over the outside angle;
+ * horizontal: turn the molecule so its long axis is horizontal (GR-3.1.1), a lone ring with upright sides, C=O above;
+ * outward: side chains leave a ring or chain away from the rest of the molecule;
+ * untangle: bonds that come to cross, and atoms that land on each other, are moved apart by turning side chains over.
+ *   Bonds that crossed before Clean up cross on purpose and stay as they are;
+ * largeRings: rings of 9 atoms or more: 'cycle' draws them as polygons, then puckered (zig-zag) on the next Clean up;
+ *   'polygon' always as polygons.
+ * first: what the first Clean up does: 'layout' lays the molecule out again; 'straighten' only turns rings so a bond is
+ *   across or upright, and side chains to the nearest 30°, keeping the drawing otherwise as it is. The other comes last
+ *   (or second) in the round of Clean ups in a row.
+ * Options for one run: press counts Clean ups in a row on the same drawing. Molecules with several ring systems take
+ * them in turn as the one that keeps its angle; large rings pucker on every second press.
+ */
+export const CLEAN_UP = { step: 15, tolerance: 8, regularRings: true, ringPairs60: true, horizontal: true, outward: true, untangle: true, largeRings: 'cycle', first: 'layout' };
+
 /** Regularise bond lengths and angles, starting from the current shape. */
-export function cleanUp(doc, ids) {
-  const adj = adjacency(doc), L = doc.style.bondLength;
+export function cleanUp(doc, ids, options = {}) {
+  // Centre atoms (η bonds, any-position bonds) stay out of the layout and go back to the middle of their atoms after.
+  const centres = Object.values(doc.atoms).filter(a => a.centre), aside = { atoms: {}, bonds: {} };
+  for (const a of centres) { aside.atoms[a.id] = a; delete doc.atoms[a.id]; }
+  for (const b of Object.values(doc.bonds)) if (aside.atoms[b.a] || aside.atoms[b.b]) { aside.bonds[b.id] = b; delete doc.bonds[b.id]; }
+  try { return layOut(doc, ids, options); } finally {
+    Object.assign(doc.atoms, aside.atoms);
+    Object.assign(doc.bonds, aside.bonds);
+    placeCentres(doc);
+  }
+}
+function layOut(doc, ids, options) {
+  const opts = { press: 0, ...CLEAN_UP, ...options };
+  const adj = adjacency(doc), L = doc.style.bondLength, allRings = opts.regularRings ? findRings(doc, adj) : [];
+  const crossed = new Set([...crossings(doc)].flatMap(([id, list]) => list.map(q => [id, q.id].sort().join()))); // on purpose
+  const reference = { ref: [], axis: [], link: [], chain: [] }; // what to blink: the reference, the bond put across or upright, side chains turned
   for (const comp of components(doc, adj)) {
     if (comp.length < 2 || (ids && !comp.some(i => ids.has(i)))) continue;
     const c0 = centroid(comp.map(i => doc.atoms[i])); // where the molecule stays
+    const drawn = new Map(comp.map(id => [id, { x: doc.atoms[id].x, y: doc.atoms[id].y }])); // for straightening
     for (const id of comp) {
       const a = doc.atoms[id], nb = [...adj[id]].sort((p, q) => ang(a, p.o) - ang(a, q.o));
       const four = nb.length === 4 ? fourBondAngles(a, nb, adj) : null;
@@ -593,20 +676,447 @@ export function cleanUp(doc, ids) {
         P[q].y -= my * 0.25;
       }
     }
-    layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L);
-    let re = 0, im = 0; // turn so most bonds sit on 30° directions
-    for (const id of comp) for (const n of adj[id]) if (id < n.o.id) {
-      const t = ang(doc.atoms[id], n.o) * 12;
-      re += Math.cos(t);
-      im += Math.sin(t);
+    if (opts.regularRings) regularRings(doc, comp, adj, allRings, L, opts.largeRings === 'cycle' && opts.press >= 1);
+    // turn so the main rings (or else all bonds) lie on 30° directions; the chains are then built from there
+    const units = ringSystems(comp, adj, inRing), main = units[0] || null, inMain = new Set(main || comp);
+    const ringBonds = comp.flatMap(id => adj[id].filter(n => id < n.o.id && inRing.has(n.b.id) && inMain.has(id)).map(n => ang(doc.atoms[id], n.o)));
+    turnAbout(P, alignTurn(ringBonds.length ? ringBonds : comp.flatMap(id => adj[id].filter(n => id < n.o.id).map(n => ang(doc.atoms[id], n.o)))));
+    layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L, opts, main);
+    if (opts.untangle) untangle(doc, comp, adj, inRing, isLinear, L, crossed);
+    // What this Clean up goes by. The first lays out (or straightens, see opts.first); each one after on a drawing that
+    // did not change takes the next reference: each ring and bond of the ring systems put across or upright, then
+    // double and triple bonds across, then end atoms on top; then it straightens (or lays out).
+    if (opts.horizontal) { // the usual layout: long axis across, C=O up
+      const ringPairs = comp.flatMap(id => adj[id].filter(n => id < n.o.id && inRing.has(n.b.id)).map(n => [doc.atoms[id], n.o]));
+      turnAbout(P, levelTurn(P, ringPairs));
+      faceUp(doc, comp, adj, P);
     }
-    const c = centroid(P), r = -Math.atan2(im, re) / 12, cs = Math.cos(r), sn = Math.sin(r);
-    for (const a of P) {
-      const x = a.x - c.x, y = a.y - c.y;
-      a.x = c0.x + x * cs - y * sn;
-      a.y = c0.y + x * sn + y * cs;
+    { const fine = main && axisBond(doc, main, adj, inRing); if (fine && Math.abs(fine.turn) < 7.5 * DEG) turnAbout(P, fine.turn); } // a bond of the main rings exactly upright or across
+    // other references, each kept only when it turns the molecule to a picture not seen yet
+    const ringsOf = allRings.length ? allRings : findRings(doc, adj), seenTurns = [0], cands = [];
+    for (const c of referenceCandidates(doc, comp, adj, inRing, units, ringsOf)) {
+      c.turn ??= referenceTurn(doc, c, adj);
+      if (seenTurns.some(t => Math.abs(norm(c.turn - t)) < 0.2 * DEG)) continue;
+      seenTurns.push(c.turn);
+      cands.push(c);
+    }
+    // A drawing with rings at odd angles first has its rings lined up, then also its side chains, before anything is
+    // laid out again. Whether it had them is decided on the first press (opts.odd carries it to the next ones).
+    const odd = opts.odd ?? tiltedRings(comp, adj, inRing, drawn);
+    reference.odd ||= odd;
+    const slots = odd ? ['align', 'straighten', 'layout', ...cands] : opts.first === 'straighten' ? ['straighten', 'layout', ...cands] : ['layout', ...cands];
+    const own = opts.refBond && opts.refBond.every(id => comp.includes(id)); // one selected bond: it is the reference
+    const slot = own ? 'layout' : slots[opts.press % slots.length], bondId = (a, b) => adj[a].find(n => n.o.id === b)?.b.id;
+    if (slot === 'straighten' || slot === 'align') {
+      for (const [id, p] of drawn) Object.assign(doc.atoms[id], p); // back to the drawing as it was
+      straighten(doc, comp, adj, inRing, units, reference, slot === 'straighten');
+      for (const id of comp) if (doc.atoms[id].radical || doc.atoms[id].lone || doc.atoms[id].charge || doc.atoms[id].spots) placeSpots(doc, doc.atoms[id], adj[id]);
+      continue;
+    }
+    if (slot === 'layout') {
+      if (own) { // the selected bond exactly across or upright, the rest following
+        const [x, y] = opts.refBond, t = ang(doc.atoms[x], doc.atoms[y]);
+        turnAbout(P, norm(Math.round(t / (Math.PI / 2)) * Math.PI / 2 - t));
+        reference.ref.push(...(units.find(u => u.includes(x) && u.includes(y)) || [x, y]));
+        reference.axis.push(bondId(x, y));
+      } else if (main) {
+        reference.ref.push(...main);
+        const axis = axisBond(doc, main, adj, inRing);
+        if (axis) reference.axis.push(bondId(...axis.ids));
+      } else reference.ref.push(...cands.find(c => c.type === 'bond')?.ids || []);
+    } else {
+      turnAbout(P, slot.turn);
+      reference.ref.push(...slot.ids);
+      if (slot.bond) reference.axis.push(bondId(...slot.bond));
+      snapSideChains(doc, units, adj, inRing, ringAtoms, reference); // chains off rings back on 30° steps, as turned
+    }
+    const c = centroid(P);
+    for (const a of P) { a.x += c0.x - c.x; a.y += c0.y - c.y; }
+    for (const id of comp) if (doc.atoms[id].radical || doc.atoms[id].lone || doc.atoms[id].charge || doc.atoms[id].spots) placeSpots(doc, doc.atoms[id], adj[id]);
+  }
+  return reference;
+}
+
+/**
+ * What Clean up can take as its reference, in order: each ring system (biggest first; for a molecule without rings
+ * the bond its chains are built from), then double and triple bonds outside rings, then end atoms (other elements
+ * before carbon). Each is { type: 'ring' | 'bond' | 'atom', ids }.
+ */
+function referenceCandidates(doc, comp, adj, inRing, units, rings) {
+  const out = [];
+  for (const unit of units) { // each ring once, with its bond nearest to across or upright put exactly so
+    const inUnit = new Set(unit), own = rings.filter(r => r.every(id => inUnit.has(id))).sort((a, b) => b.length - a.length);
+    for (const ring of own) {
+      let best = null;
+      ring.forEach((id, i) => {
+        const other = ring[(i + 1) % ring.length], t = ang(doc.atoms[id], doc.atoms[other]), turn = norm(Math.round(t / (Math.PI / 2)) * Math.PI / 2 - t);
+        if (!best || Math.abs(turn) < Math.abs(best.turn) - 1e-9) best = { type: 'ring', ids: ring, bond: [id, other], turn };
+      });
+      out.push(best);
     }
   }
+  if (!units.length) {
+    const root = [...comp].sort((a, b) => adj[b].length - adj[a].length)[0];
+    out.push({ type: 'bond', ids: [root, adj[root][0].o.id] });
+  }
+  const seen = new Set(out.map(c => c.ids.slice().sort().join()));
+  // then one double or triple bond outside rings, and one end atom (another element before carbon): one of each is
+  // enough, the drawing can be turned by hand after
+  const multiple = comp.flatMap(id => adj[id].filter(n => id < n.o.id && n.b.order > 1 && !inRing.has(n.b.id) && !seen.has([id, n.o.id].sort().join())).map(n => [id, n.o.id]))[0];
+  if (multiple) out.push({ type: 'bond', ids: multiple });
+  const end = comp.filter(id => adj[id].length === 1).sort((a, b) => (doc.atoms[a].el === 'C' && !doc.atoms[a].label) - (doc.atoms[b].el === 'C' && !doc.atoms[b].label))[0];
+  if (end) out.push({ type: 'atom', ids: [end] });
+  return out;
+}
+
+/** The turn that shows a reference at its best: a bond across, an end atom on top. */
+function referenceTurn(doc, ref, adj) {
+  const at = id => doc.atoms[id];
+  if (ref.type === 'bond') {
+    const t = ang(at(ref.ids[0]), at(ref.ids[1]));
+    return Math.abs(norm(-t)) <= Math.PI / 2 ? norm(-t) : norm(Math.PI - t);
+  }
+  const id = ref.ids[0], nb = adj[id][0].o;
+  return norm(-Math.PI / 2 - ang(nb, at(id)));
+}
+
+/** The ring bond of a ring system nearest to lying across or upright, and the turn that puts it exactly so. */
+function axisBond(doc, unit, adj, inRing) {
+  const inUnit = new Set(unit);
+  let best = null;
+  for (const id of unit) for (const n of adj[id]) {
+    if (id > n.o.id || !inUnit.has(n.o.id) || !inRing.has(n.b.id)) continue;
+    const t = ang(doc.atoms[id], n.o), turn = norm(Math.round(t / (Math.PI / 2)) * Math.PI / 2 - t);
+    if (!best || Math.abs(turn) < Math.abs(best.turn) - 1e-9) best = { ids: [id, n.o.id], turn };
+  }
+  return best;
+}
+
+/** Turn atoms about a point. */
+function turnSome(doc, ids, about, r) {
+  const cs = Math.cos(r), sn = Math.sin(r);
+  for (const id of ids) {
+    const p = doc.atoms[id], x = p.x - about.x, y = p.y - about.y;
+    p.x = about.x + x * cs - y * sn;
+    p.y = about.y + x * sn + y * cs;
+  }
+}
+
+/**
+ * Straighten a drawing without laying it out again: the main ring system turns (with the whole molecule) so its bond
+ * nearest to across or upright is exactly so; every other ring system does the same with what hangs beyond it; and
+ * each side chain whose bond to a ring is at an odd angle turns about the ring atom to the nearest multiple of 30°,
+ * the rest of the chain following. Fills `marks` with what to blink.
+ */
+function straighten(doc, comp, adj, inRing, units, marks, chains = true) {
+  const at = id => doc.atoms[id], bondId = (a, b) => adj[a].find(n => n.o.id === b)?.b.id;
+  if (!units.length) { // no rings: the whole molecule, so that most bonds lie on 30°
+    turnSome(doc, comp, centroid(comp.map(at)), alignTurn(comp.flatMap(id => adj[id].filter(n => id < n.o.id).map(n => ang(at(id), n.o)))));
+    return;
+  }
+  const main = units[0], inMain = new Set(main), step = 30 * DEG;
+  units.forEach((unit, k) => {
+    const axis = axisBond(doc, unit, adj, inRing);
+    if (k === 0) {
+      turnSome(doc, comp, centroid(main.map(at)), axis.turn);
+      marks.ref.push(...main);
+    } else { // turn this ring system with what hangs beyond it, about the atom that leads back to the main one
+      const inUnit = new Set(unit);
+      let hinge = null;
+      for (const x of unit) for (const n of adj[x]) if (!hinge && !inUnit.has(n.o.id)) {
+        const beyond = branchOf(adj, n.o.id, x);
+        if (beyond && !beyond.has(main[0])) hinge = { x, beyond };
+      }
+      if (hinge) turnSome(doc, hinge.beyond, { ...at(hinge.x) }, axis.turn);
+    }
+    if (axis) marks.axis.push(bondId(...axis.ids));
+    if (chains) for (const u of unit) for (const n of adj[u]) { // side chains at odd angles
+      if (inRing.has(n.b.id)) continue;
+      const v = n.o.id, beyond = branchOf(adj, u, v);
+      if (!beyond || beyond.has(main[0]) || (k > 0 && [...beyond].some(id => inMain.has(id)))) continue; // that way lies the main ring
+      const t = ang(at(u), at(v)), turn = norm(Math.round(t / step) * step - t);
+      if (Math.abs(turn) < 0.5 * DEG) continue;
+      turnSome(doc, beyond, { ...at(u) }, turn);
+      marks.link.push(n.b.id);
+      marks.chain.push(...beyond);
+    }
+  });
+}
+
+/**
+ * Put a selected chain at good angles and keep the rest of the molecule as it is. The chain is followed from where it
+ * joins the rest: its first bond turns to the nearest 30°, and each bond after it to a 120° zig-zag (straight through
+ * triple bonds and C=C=C, or another 30° step where that is much nearer), whatever hangs beyond each bond following it.
+ * Returns what to blink ({ link, chain }), or null when the selection is not a part of a molecule joined at one place.
+ */
+export function straightenChain(doc, selected) {
+  const adj = adjacency(doc), at = id => doc.atoms[id], S = new Set([...selected].filter(id => doc.atoms[id]));
+  const roots = [...S].flatMap(u => adj[u].filter(n => !S.has(n.o.id)).map(n => ({ x: n.o.id, u, b: n.b })));
+  if (!roots.length || !S.size) return null;
+  const root = roots.find(r => branchOf(adj, r.x, r.u)) ;
+  if (!root) return null;
+  const step = 30 * DEG, marks = { link: [root.b.id], chain: [...S] }, done = new Set([root.x]);
+  const turn = (p, c, delta) => { const beyond = branchOf(adj, p, c); if (beyond) turnSome(doc, beyond, { ...at(p) }, delta); };
+  const linear = id => adj[id].length === 2 && (adj[id].some(n => n.b.order === 3) || adj[id].every(n => n.b.order === 2));
+  { const t = ang(at(root.x), at(root.u)); turn(root.x, root.u, norm(Math.round(t / step) * step - t)); }
+  const todo = [[root.x, root.u]];
+  while (todo.length) {
+    const [p, c] = todo.shift();
+    done.add(c);
+    const into = ang(at(p), at(c));
+    for (const n of adj[c]) {
+      const d = n.o.id;
+      if (done.has(d) || !S.has(d) || !branchOf(adj, c, d)) continue;
+      const now = ang(at(c), at(d)), taken = adj[c].filter(m => m.o.id !== d && (done.has(m.o.id) || !S.has(m.o.id))).map(m => ang(at(c), m.o));
+      const options = linear(c) ? [[0, 0]] : [[60, 0], [-60, 0], [0, 0.35], [30, 0.6], [-30, 0.6], [90, 0.6], [-90, 0.6], [120, 0.9], [-120, 0.9]];
+      let best = null;
+      for (const [deg, cost] of options) {
+        const t = into + deg * DEG, clash = taken.some(x => Math.abs(norm(t - x)) < 40 * DEG) ? 10 : 0;
+        const score = Math.abs(norm(t - now)) + cost + clash;
+        if (!best || score < best.score) best = { t, score };
+      }
+      turn(c, d, norm(best.t - now));
+      done.add(d);
+      todo.push([c, d]);
+    }
+  }
+  return marks;
+}
+
+/**
+ * Whether the rings of a molecule are well drawn but turned off the 15° directions: all ring bonds the same length,
+ * and the angles inside the rings those of regular rings. Badly drawn rings are laid out again instead.
+ */
+function tiltedRings(comp, adj, inRing, at) {
+  const lengths = [], angles = [];
+  for (const id of comp) {
+    const ring = adj[id].filter(n => inRing.has(n.b.id)), p = at.get(id);
+    for (const n of ring) if (id < n.o.id) {
+      const q = at.get(n.o.id);
+      lengths.push(Math.hypot(q.x - p.x, q.y - p.y));
+      angles.push(Math.atan2(q.y - p.y, q.x - p.x) / DEG);
+    }
+    if (ring.length === 2) {
+      const [a, b] = ring.map(n => at.get(n.o.id)), inside = Math.abs(norm(Math.atan2(a.y - p.y, a.x - p.x) - Math.atan2(b.y - p.y, b.x - p.x))) / DEG;
+      if (![60, 90, 108, 120, 128.57, 135].some(x => Math.abs(inside - x) < 3)) return false;
+    }
+  }
+  if (!lengths.length || Math.max(...lengths) > Math.min(...lengths) * 1.03) return false;
+  return angles.some(t => Math.abs(t - Math.round(t / 15) * 15) > 0.5);
+}
+
+/**
+ * Side chains that leave a ring at an odd angle turn about their ring atom to the nearest 30°, the rest of the chain
+ * following. A branch that leads to another ring stays. Marks what turned: the bond in link, the chain in chain.
+ */
+function snapSideChains(doc, units, adj, inRing, ringAtoms, marks) {
+  const at = id => doc.atoms[id], step = 30 * DEG;
+  for (const unit of units) for (const u of unit) for (const n of adj[u]) {
+    if (inRing.has(n.b.id)) continue;
+    const beyond = branchOf(adj, u, n.o.id);
+    if (!beyond || [...beyond].some(id => ringAtoms.has(id))) continue;
+    const t = ang(at(u), n.o), turn = norm(Math.round(t / step) * step - t);
+    if (Math.abs(turn) < 0.5 * DEG) continue;
+    turnSome(doc, beyond, { ...at(u) }, turn);
+    marks.link.push(n.b.id);
+    marks.chain.push(...beyond);
+  }
+}
+
+/** Ring systems of a molecule (atoms joined by ring bonds), biggest first. */
+function ringSystems(comp, adj, inRing) {
+  const unitOf = {}, units = [];
+  for (const id of comp) if (!unitOf[id] && adj[id].some(n => inRing.has(n.b.id))) {
+    const unit = [id], todo = [id];
+    unitOf[id] = unit;
+    while (todo.length) for (const n of adj[todo.pop()]) if (inRing.has(n.b.id) && !unitOf[n.o.id]) { unitOf[n.o.id] = unit; unit.push(n.o.id); todo.push(n.o.id); }
+    units.push(unit);
+  }
+  return units.sort((a, b) => b.length - a.length);
+}
+
+/** Turn a molecule over (180°) when more of its C=O, C=S and C=N groups point down than up (GR-3). */
+function faceUp(doc, comp, adj, P) {
+  let down = 0;
+  for (const id of comp) {
+    const a = doc.atoms[id];
+    if (a.el === 'C' || adj[id].length !== 1 || adj[id][0].b.order !== 2) continue;
+    const dy = a.y - adj[id][0].o.y;
+    if (Math.abs(dy) > doc.style.bondLength * 0.3) down += Math.sign(dy);
+  }
+  if (down > 0) turnAbout(P, Math.PI);
+}
+
+/**
+ * Move apart atoms that land on each other and bonds that come to cross, by turning side chains over the bond they
+ * hang from (a mirror image across that bond keeps every angle). Bonds that crossed before (`crossed`) are on purpose.
+ */
+function untangle(doc, comp, adj, inRing, isLinear, L, crossed) {
+  if (comp.length > 300) return;
+  const P = comp.map(id => doc.atoms[id]), near = L * 0.55;
+  const bonds = [...new Set(comp.flatMap(id => adj[id].map(n => n.b)))];
+  const stereo = new Set(bonds.filter(b => ['wedge', 'hash', 'hollow'].includes(b.type)).flatMap(b => [b.a, b.b]));
+  const bonded = new Set(bonds.map(b => [b.a, b.b].sort().join()));
+  const side = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const badness = () => {
+    let n = 0;
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++)
+      if (!bonded.has([P[i].id, P[j].id].sort().join()) && Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) < near) n++;
+    for (let i = 0; i < bonds.length; i++) for (let j = i + 1; j < bonds.length; j++) {
+      const p = bonds[i], q = bonds[j];
+      if (p.a === q.a || p.a === q.b || p.b === q.a || p.b === q.b || crossed.has([p.id, q.id].sort().join())) continue;
+      const A = doc.atoms[p.a], B = doc.atoms[p.b], C = doc.atoms[q.a], D = doc.atoms[q.b];
+      if (side(A, B, C) * side(A, B, D) < -1e-6 && side(C, D, A) * side(C, D, B) < -1e-6) n++;
+    }
+    return n;
+  };
+  // bonds a side chain can turn over: single, not in a ring, the smaller side without wedges
+  const hinges = [];
+  for (const b of bonds) {
+    if (inRing.has(b.id) || b.order !== 1) continue;
+    for (const [u, v] of [[b.a, b.b], [b.b, b.a]]) {
+      const branch = branchOf(adj, u, v);
+      if (branch && branch.size > 1 && branch.size <= comp.length / 2 && ![...branch].some(id => stereo.has(id))) hinges.push({ u, v, branch });
+    }
+  }
+  let now = badness();
+  for (let round = 0; round < 6 && now > 0; round++) {
+    let best = null;
+    for (const h of hinges) {
+      const flip = () => { // mirror the branch across the line u–v
+        const U = doc.atoms[h.u], V = doc.atoms[h.v], dx = V.x - U.x, dy = V.y - U.y, l2 = dx * dx + dy * dy || 1;
+        for (const id of h.branch) {
+          const p = doc.atoms[id], t = ((p.x - U.x) * dx + (p.y - U.y) * dy) / l2, fx = U.x + t * dx, fy = U.y + t * dy;
+          p.x = 2 * fx - p.x;
+          p.y = 2 * fy - p.y;
+        }
+      };
+      flip();
+      const score = badness();
+      flip();
+      if (score < now && (!best || score < best.score)) best = { score, flip };
+    }
+    if (!best) break;
+    best.flip();
+    now = best.score;
+  }
+}
+
+/** Turn points by r about their centre. */
+function turnAbout(P, r) {
+  if (!r) return;
+  const c = centroid(P), cs = Math.cos(r), sn = Math.sin(r);
+  for (const a of P) {
+    const x = a.x - c.x, y = a.y - c.y;
+    a.x = c.x + x * cs - y * sn;
+    a.y = c.y + x * sn + y * cs;
+  }
+}
+
+/** The smallest turn that puts the most bond directions exactly on multiples of 30°. */
+function alignTurn(dirs) {
+  const step = 30 * DEG, off = t => norm(Math.round(t / step) * step - t);
+  let best = 0, score = -1;
+  for (const t of dirs) {
+    const r = off(t), n = dirs.filter(u => Math.abs(off(u + r)) < 1.5 * DEG).length;
+    if (n > score || (n === score && Math.abs(r) < Math.abs(best))) { best = r; score = n; }
+  }
+  return best;
+}
+
+/**
+ * The turn, in steps of 30°, that makes the molecule widest and least tall (its main axis horizontal). Rings
+ * prefer upright sides, as benzene is usually drawn, unless that makes the molecule much taller.
+ */
+function levelTurn(P, ringPairs = []) {
+  const options = [];
+  for (let k = -5; k <= 6; k++) {
+    const r = k * 30 * DEG, cs = Math.cos(r), sn = Math.sin(r), xs = P.map(p => p.x * cs - p.y * sn), ys = P.map(p => p.x * sn + p.y * cs);
+    const h = Math.max(...ys) - Math.min(...ys), w = Math.max(...xs) - Math.min(...xs);
+    const upright = ringPairs.filter(([p, q]) => Math.abs((q.x - p.x) * cs - (q.y - p.y) * sn) < 0.05 * Math.hypot(q.x - p.x, q.y - p.y)).length;
+    options.push({ r, s: h / (w + 1e-6) + Math.abs(k) * 1e-3, upright });
+  }
+  const flat = Math.min(...options.map(o => o.s));
+  const fine = options.filter(o => o.s <= flat * 1.4 + 1e-6 && o.upright > 0);
+  return (fine.length ? fine.sort((a, b) => a.s - b.s)[0] : options.sort((a, b) => a.s - b.s)[0]).r;
+}
+
+/**
+ * Make each ring system exact: regular polygons with sides L, fused rings sharing a bond, spiro rings sharing an atom.
+ * Bridged systems, which cannot be built this way, keep their relaxed shape.
+ */
+function regularRings(doc, comp, adj, allRings, L, pucker = false) {
+  const inComp = new Set(comp), rings = allRings.filter(r => inComp.has(r[0]) && r.length >= 3 && r.length <= 24);
+  const done = new Set();
+  for (const first of rings) {
+    if (done.has(first)) continue;
+    // the rings of this system: those that share atoms, directly or through others
+    const system = [first], atoms = new Set(first);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const r of rings) if (!system.includes(r) && r.some(a => atoms.has(a))) { system.push(r); r.forEach(a => atoms.add(a)); grew = true; }
+    }
+    system.forEach(r => done.add(r));
+    // start with the ring that touches the most others
+    system.sort((p, q) => system.filter(r => r !== q && r.some(a => q.includes(a))).length - system.filter(r => r !== p && r.some(a => p.includes(a))).length);
+    const pos = new Map(), relaxed = id => doc.atoms[id];
+    const polygon = (ring, centre, a0, sense) => { // vertex i at angle a0 + sense·i·360/n
+      const n = ring.length, rad = L / (2 * Math.sin(Math.PI / n));
+      ring.forEach((id, i) => pos.set(id, { x: centre.x + rad * Math.cos(a0 + sense * i * 2 * Math.PI / n), y: centre.y + rad * Math.sin(a0 + sense * i * 2 * Math.PI / n) }));
+    };
+    const area = ring => ring.reduce((s, id, i) => { const p = relaxed(id), q = relaxed(ring[(i + 1) % ring.length]); return s + p.x * q.y - q.x * p.y; }, 0);
+    { // the first ring where it was, turned as it was
+      const c = centroid(system[0].map(relaxed)), p = relaxed(system[0][0]);
+      polygon(system[0], c, Math.atan2(p.y - c.y, p.x - c.x), area(system[0]) >= 0 ? 1 : -1);
+    }
+    let ok = true;
+    const left = system.slice(1);
+    while (left.length && ok) {
+      // next: a ring sharing a bond with what is built, or else an atom
+      const shared = r => r.filter(a => pos.has(a));
+      const i = left.findIndex(r => shared(r).length === 2) >= 0 ? left.findIndex(r => shared(r).length === 2) : left.findIndex(r => shared(r).length === 1);
+      if (i < 0) { ok = left.every(r => shared(r).length === r.length); break; }
+      const ring = left.splice(i, 1)[0], n = ring.length, have = shared(ring);
+      if (have.length === 2) {
+        const ia = ring.indexOf(have[0]), ib = ring.indexOf(have[1]);
+        if ((ia + 1) % n !== ib && (ib + 1) % n !== ia) { ok = false; break; } // not one bond: bridged
+        const [p, q] = (ia + 1) % n === ib ? [have[0], have[1]] : [have[1], have[0]]; // q follows p in the ring
+        const P = pos.get(p), Q = pos.get(q), m = { x: (P.x + Q.x) / 2, y: (P.y + Q.y) / 2 }, apothem = L / (2 * Math.tan(Math.PI / n));
+        const nx = -(Q.y - P.y) / L, ny = (Q.x - P.x) / L;
+        // the new ring goes on the side away from the atoms already built
+        const built = [...pos.values()], cb = centroid(built), sgn = (cb.x - m.x) * nx + (cb.y - m.y) * ny > 0 ? -1 : 1;
+        const c = { x: m.x + nx * apothem * sgn, y: m.y + ny * apothem * sgn }, ap = Math.atan2(P.y - c.y, P.x - c.x), aq = Math.atan2(Q.y - c.y, Q.x - c.x);
+        const sense = norm(aq - ap) > 0 ? 1 : -1, start = ring.indexOf(p), order = ring.map((_, k) => ring[(start + k) % n]);
+        polygon(order, c, ap, sense);
+      } else if (have.length === 1) { // spiro: the new ring sits where it was drawn, against the shared atom
+        const a = have[0], k = ring.indexOf(a), A = pos.get(a), cr = centroid(ring.map(relaxed)), ra = relaxed(a);
+        const t = Math.atan2(cr.y - ra.y, cr.x - ra.x), rad = L / (2 * Math.sin(Math.PI / n));
+        const c = { x: A.x + rad * Math.cos(t), y: A.y + rad * Math.sin(t) }, order = ring.map((_, j) => ring[(k + j) % n]);
+        polygon(order, c, t + Math.PI, area(ring) >= 0 ? 1 : -1);
+      } else ok = false;
+    }
+    if (!ok) continue;
+    if (pucker && system.length === 1 && system[0].length >= 9) puckered(system[0], pos, L);
+    // keep the system where the relaxed one was
+    const ids = [...pos.keys()], c1 = centroid(ids.map(relaxed)), c2 = centroid(ids.map(id => pos.get(id)));
+    for (const id of ids) { const p = pos.get(id); doc.atoms[id].x = p.x + c1.x - c2.x; doc.atoms[id].y = p.y + c1.y - c2.y; }
+  }
+}
+
+/**
+ * A large ring drawn puckered: two zig-zag rows joined by an upright bond at each end, every angle 120°. This shape
+ * exists for 10, 14, 18… atoms; other sizes keep the polygon. `pos` has the polygon, which this replaces in place.
+ */
+function puckered(ring, pos, L) {
+  const n = ring.length, m = n / 2, dx = L * Math.cos(30 * DEG), up = L / 2;
+  if (n % 4 !== 2) return;
+  const top = Array.from({ length: m }, (_, i) => ({ x: i * dx, y: i % 2 ? -up : 0 }));
+  const shape = [...top, ...top.map(p => ({ x: p.x, y: L - p.y })).reverse()];
+  // keep the ring's centre and its direction around
+  const area = list => list.reduce((s, p, i) => { const q = list[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0);
+  const before = ring.map(id => pos.get(id)), c0 = centroid(before), c1 = centroid(shape);
+  const list = Math.sign(area(before)) === Math.sign(area(shape)) ? shape : [...shape].reverse();
+  ring.forEach((id, i) => pos.set(id, { x: list[i].x - c1.x + c0.x, y: list[i].y - c1.y + c0.y }));
 }
 
 /** Change drawing style; everything is rescaled to the new bond length. */
@@ -689,6 +1199,7 @@ export function stack(doc, ids, front) {
   };
   for (const id of ids) if (doc.objects[id]) doc.objects[id].back = !front;
   doc.objects = move(doc.objects, id => ids.has(id));
+  doc.bonds = move(doc.bonds, id => ids.has(id)); // a bond on top cuts a gap in the bonds it crosses
 
   const atoms = new Set(components(doc).filter(m => m.some(id => ids.has(id))).flat());
   if (!atoms.size) return;

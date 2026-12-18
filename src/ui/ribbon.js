@@ -98,15 +98,16 @@ export function buildRibbon(app) {
         colorButton('Colour', 'style.color', 'color', () => selectionColor(editor) || editor.color || '#000000', { actions: inkActions(app) }),
         colorButton('Highlight', 'style.highlight', 'highlight', () => editor.brush.highlight, () => ({ none: 'No highlight', colors: SOFT, actions: highlightActions(app) })),
         colorButton('Fill', 'style.ringFill', 'ring', () => editor.brush.ring, { none: 'No fill', colors: SOFT })),
-      group('Structure', command('structure.clean', { look: 'big' }), command('structure.check', { look: 'big' }), command('structure.formula', { look: 'big' })),
+      group('Structure', command('structure.clean', { look: 'big' }), command('structure.check', { look: 'big' }), command('structure.formula', { look: 'big' }), command('structure.compound', { look: 'big' }), command('structure.circle', { look: 'big' })),
       group('Arrange',
-        stack(command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.flipHorizontal'), command('arrange.flipVertical'), command('arrange.front'), command('arrange.back')),
+        stack(command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.rotateBy'), command('arrange.flipHorizontal'), command('arrange.flipVertical'), command('arrange.front'), command('arrange.back')),
         stack(command('arrange.group'), command('arrange.ungroup')),
         special('Align', 'align', el => menu(el, ALIGNMENTS.map(([label, how]) => [label, () => app.run(`arrange.align ${how}`)])), { look: 'big' })),
       group('Select', stack(command('edit.selectAll'), command('edit.delete'))),
     ],
     Insert: () => [
       group('Text', tool('text', 'big'), special('Symbol', 'symbol', el => symbolPanel(app, el), { look: 'big' })),
+      group('Pictures', command('picture.insert', { look: 'big' })),
       group('Arrows', stack(...['forward', 'open', 'resonance', 'equilibrium', 'reversible', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
       group('Shapes', stack(...['shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'].map(k => tool(k)))),
       group('Brackets', ...['square', 'round', 'curly'].map(k => tool('bracket.' + k, 'big'))),
@@ -140,36 +141,79 @@ export function buildRibbon(app) {
         command('view.grid'),
         special('Properties pane', 'pane', toggleClass('#work', 'nopane'), { active: lacksClass('#work', 'nopane') }),
         command('structure.check', { label: 'Structure check' }))),
-      group('Help', command('help.shortcuts', { look: 'big' })),
+      group('Help', command('help.shortcuts', { look: 'big' }), command('app.settings', { look: 'big' })),
     ],
     Plugins: () => [
       group('Manage', command('plugins.install', { look: 'big', label: 'Install' }), command('plugins.manage', { look: 'big', label: 'Manage' })),
-      // One group for every plugin that adds buttons.
+      // One group for every plugin that adds buttons. Buttons that are on a tab of the plugin stay there.
       ...app.plugins.list.filter(p => p.on && !p.error).map(p => {
-        const mine = map => [...map.values()].filter(x => x.source === p.id);
+        const onTab = new Set([...registry.tabs.values()].filter(t => t.source === p.id).flatMap(t => t.groups.flatMap(g => g.items.map(i => (typeof i === 'string' ? i : i.id)))));
+        const mine = map => [...map.values()].filter(x => x.source === p.id && !onTab.has(x.id));
         const buttons = [...mine(registry.commands).map(c => command(c.id, { look: 'big' })), ...mine(registry.buttons).map(b => tool(b.id, 'big'))];
         return buttons.length ? group(p.name, ...buttons) : null;
       }).filter(Boolean),
     ],
   };
 
+  /* =================== tabs that come with the selection =================== */
+  const pictureSelected = () => editor.selected('objects').some(o => o.kind === 'image');
+  const CONTEXT = {
+    Picture: { when: pictureSelected, build: () => [
+      group('Adjust', command('picture.adjust', { look: 'big' }), stack(command('picture.grey'), command('picture.clearWhite'))),
+      group('Crop', command('picture.crop', { look: 'big' })),
+      group('Rotate', stack(command('picture.rotateLeft'), command('picture.rotateRight'), command('picture.flipHorizontal'), command('picture.flipVertical'))),
+      group('Size', stack(command('picture.naturalSize'), command('picture.reset'))),
+      group('Arrange', stack(command('arrange.front'), command('arrange.back'))),
+    ] },
+  };
+  /** Built-in tabs and those of plugins, by name, for what is selected now. */
+  function contextTabs() {
+    const out = {};
+    for (const [name, t] of Object.entries(CONTEXT)) if (t.when()) out[name] = t.build;
+    for (const t of registry.tabs.values()) {
+      let on = false;
+      try { on = t.when(app); } catch { /* a plugin's test failed: leave its tab out */ }
+      if (on) out[t.name] = () => t.groups.map(g => group(g.title, ...g.items.map(item => {
+        const { id, look = 'big' } = typeof item === 'string' ? { id: item } : item;
+        return registry.buttons.has(id) ? tool(id, look) : registry.commands.has(id) ? command(id, { look }) : null;
+      }).filter(Boolean)));
+    }
+    return out;
+  }
+
   /* =================== switching tabs =================== */
   const refresh = () => updaters.forEach(update => update());
+  let context = {}, shownContext = '', before = 'Home';
   function show(name) {
+    if (!TABS[name] && !context[name]) name = before in TABS ? before : 'Home';
+    if (TABS[name]) before = name;
     tab = name;
     updaters = [];
-    $('#ribbon').replaceChildren(...TABS[name]());
+    $('#ribbon').replaceChildren(...(TABS[name] || context[name])());
     for (const b of document.querySelectorAll('#tabs [role=tab]')) {
       b.setAttribute('aria-selected', b.textContent === name);
       b.tabIndex = b.textContent === name ? 0 : -1;
     }
     refresh();
   }
-  $('#tabs').append(
-    h('button', { className: 'file', textContent: 'File', onclick: () => showFileScreen(app) }),
-    ...Object.keys(TABS).map(name => h('button', { role: 'tab', textContent: name, onclick: () => show(name) })));
+  /** Bring the row of tab names up to date with the selection. */
+  function tabRow() {
+    context = contextTabs();
+    const names = Object.keys(context).join('|');
+    if (names === shownContext) return;
+    shownContext = names;
+    $('#tabs').replaceChildren(
+      h('button', { className: 'file', textContent: 'File', onclick: () => showFileScreen(app) }),
+      ...Object.keys(TABS).map(name => h('button', { role: 'tab', textContent: name, onclick: () => show(name) })),
+      ...Object.keys(context).map(name => h('button', { role: 'tab', className: 'context', textContent: name, title: `Tools for the selected ${name.toLowerCase()}`, onclick: () => show(name) })));
+    if (!TABS[tab] && !context[tab]) show(before); // the selection that brought this tab is gone
+    else show(tab);
+  }
+  editor.addEventListener('select', tabRow);
+  editor.addEventListener('change', tabRow);
+  registry.addEventListener('change', () => { shownContext = null; tabRow(); });
   $('#tabs').addEventListener('keydown', e => { // arrow keys move between tabs
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], names = Object.keys(TABS);
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], names = [...Object.keys(TABS), ...Object.keys(context)];
     if (!step || e.target.role !== 'tab') return;
     show(names[(names.indexOf(tab) + step + names.length) % names.length]);
     $('#tabs [aria-selected=true]').focus();
@@ -177,6 +221,7 @@ export function buildRibbon(app) {
   });
   // The text buttons act on the letters selected in an open text box, so a click must not take the cursor out of it.
   $('#ribbon').addEventListener('mousedown', e => { if (editor.box?.restyle && e.target.closest('button')) e.preventDefault(); });
+  tabRow();
   show(tab);
   app.plugins.addEventListener('change', () => { if (tab === 'Plugins') show(tab); });
   elementEvents.addEventListener('change', () => { if (tab === 'Structure') show(tab); });

@@ -26,8 +26,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      # The website is the one built file, under the name that browsers open by default.
-      - run: mkdir site && cp ScienceVG.html site/index.html
+      # The website: the built file as index.html, with the manifest, icons and offline worker that make it installable.
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

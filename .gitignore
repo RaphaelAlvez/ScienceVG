@@ -8,5 +8,6 @@ Thumbs.db
 
 # Built by `npm run build`. Attach it to a GitHub release instead of committing it.
 ScienceVG.html
+site/
 # The same file under the project's old name
 Valence.html

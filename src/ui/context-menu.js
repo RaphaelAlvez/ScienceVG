@@ -7,9 +7,11 @@
 //   null                                            a line between groups
 // Items that are `false` are left out, which keeps conditions short: isCarbon && { label: ... }
 import { copyAsItems } from './copy-as.js';
+import { COMPOUND_KINDS, typedKinds, nextCompoundNumber } from '../core/compounds.js';
+import { addCompoundLabels } from '../app/commands.js';
 import { captionStyle, setCaptionStyle } from '../app/caption-style.js';
 import { elementChips } from '../app/elements.js';
-import { BOND_TYPES, FONTS, adjacency, setAtomText, setBond, ringsWithin, ringFill } from '../core/model.js';
+import { BOND_TYPES, FONTS, components, adjacency, setAtomText, setBond, ringsWithin, ringFill } from '../core/model.js';
 import { SHAFTS, HEADS, ARROW_KINDS, arrowKind, setArrowKind, reverseArrow } from '../core/arrow.js';
 import { setCharge, unitsOf, sideOf } from '../core/edit.js';
 import { chargeOf, labelVisible } from '../core/render.js';
@@ -88,7 +90,7 @@ function atomItems(app, atoms, at) {
       ],
     },
     plain.length > 0 && { label: 'Hydrogens', items: choices([[null, 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, String(n)])], a => a.h, (a, v) => { if (!a.label) a.h = v; }) },
-    element === 'C' && atoms.some(a => a.show || !labelVisible(editor.doc, a, adj[a.id])) && toggle('Show the C', 'show'),
+    element === 'C' && { label: 'Show the carbon as', items: choices([[false, 'Automatic'], [true, 'C', app.registry.keysFor('atom.label C')], ['dot', 'Dot'], ['hide', 'Corner']], a => a.show || false, (a, v) => { a.show = v; }) },
     null,
     plain.length > 0 && toggle('Attachment point (wavy line)', 'attach'),
   ];
@@ -96,9 +98,9 @@ function atomItems(app, atoms, at) {
 
 /* =================== bonds =================== */
 const ORDERS = [[1, 'Single', 'single'], [2, 'Double', 'double'], [3, 'Triple', 'triple']];
-const STYLE_NAMES = { plain: 'Plain', wedge: 'Wedge', hash: 'Hashed wedge', hollow: 'Hollow wedge', bold: 'Bold', dash: 'Dashed', wavy: 'Wavy', dative: 'Dative', cross: 'Crossed' };
+const STYLE_NAMES = { plain: 'Plain', wedge: 'Wedge', hash: 'Hashed wedge', hollow: 'Hollow wedge', bold: 'Bold', dash: 'Dashed', dot: 'Dotted', wavy: 'Wavy', dative: 'Dative', cross: 'Crossed' };
 /** The styles that exist for each bond order. */
-const STYLES = { 1: BOND_TYPES.filter(t => t !== 'cross'), 2: ['plain', 'dash', 'bold', 'cross'], 3: ['plain'] };
+const STYLES = { 1: BOND_TYPES.filter(t => t !== 'cross'), 2: ['plain', 'dash', 'dot', 'bold', 'cross'], 3: ['plain'] };
 const ONE_WAY = ['wedge', 'hash', 'hollow', 'dative'];
 
 function bondItems(app, bonds) {
@@ -161,12 +163,28 @@ function bracketItems(app, brackets) {
   ];
 }
 const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24, 36];
+/** Change what a compound label shows. A custom name is typed straight away. */
+function showKind(app, id, kind) {
+  app.editor.change(doc => {
+    const o = doc.objects[id];
+    o.compound.kind = kind;
+    o.bold = kind === 'number';
+    o.chem = kind === 'formula';
+    if (kind === 'number') o.text = nextCompoundNumber(doc);
+    if (kind === 'name') o.text = 'Name';
+  });
+  if (kind === 'name') app.editor.editText(id);
+}
 function textItems(app, captions) {
   const set = style => setCaptionStyle(app, style), value = key => shared(captions, o => o[key]);
   const toggle = key => { const c = app.registry.action('text.' + key); return { label: c.name, icon: c.icon, checked: !!captionStyle(app.editor)[key === 'formula' ? 'chem' : key], run: () => app.run(c.id) }; };
   const pick = (key, options) => options.map(([v, label]) => ({ label, checked: value(key) === v, run: () => set({ [key]: v }) }));
+  const label = captions.length === 1 && captions[0].compound ? captions[0] : null;
   return [
-    captions.length === 1 && { label: 'Edit text…', icon: 'text', run: () => app.editor.editText(captions[0].id) },
+    label && { label: 'Show', items: Object.entries(COMPOUND_KINDS).map(([kind, name]) => ({ label: name, checked: label.compound.kind === kind, run: () => showKind(app, label.id, kind) })) },
+    label && { label: 'Add a label below', items: Object.entries(COMPOUND_KINDS).map(([kind, name]) => ({ label: name, run: () => addCompoundLabels(app, [kind]) })) },
+    label && null,
+    captions.length === 1 && { label: label && typedKinds.has(label.compound.kind) ? (label.compound.kind === 'number' ? 'Edit the number…' : 'Edit the name…') : 'Edit text…', icon: 'text', run: () => app.editor.editText(captions[0].id) },
     { label: 'Format', items: ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula'].map(toggle) },
     { label: 'Font', items: pick('font', FONTS.map(f => [f, f])) },
     { label: 'Size', items: [...pick('size', SIZES.map(n => [n, String(n)])), null, numberItem('Other', undefined, { min: 1, max: 400, step: 0.5 }, v => set({ size: v }))] },
@@ -186,7 +204,8 @@ const ALIGNMENTS = [['left', 'Left edges'], ['center', 'Centres'], ['right', 'Ri
 
 function selectionItems(app, at) {
   const { editor } = app, { doc } = editor, things = kind => [...editor.picked()].map(id => doc[kind][id]).filter(Boolean);
-  const atoms = things('atoms'), bonds = things('bonds'), objects = things('objects'), all = [...atoms, ...bonds, ...objects];
+  const atoms = things('atoms'), bonds = things('bonds'), objects = things('objects'), marks = things('rings').filter(r => r.circle);
+  const all = [...atoms, ...bonds, ...objects, ...marks.map(r => ({ color: r.ink }))];
   const ofType = type => objects.filter(o => o.type === type);
   // One section for each kind of thing. With several kinds selected, each becomes a submenu.
   const sections = [
@@ -204,6 +223,14 @@ function selectionItems(app, at) {
     colorItem('Highlight', 'highlight', shared(all, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT, actions: highlightActions(app) }),
     rings.length > 0 && colorItem('Fill', 'fill', shared(rings, r => ringFill(doc, r)?.color), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT }),
     lines.length > 0 && lineWidthItem(app, lines),
+    (() => { // the line of circles and curves among the selection
+      const full = editor.full(), inside = Object.values(doc.rings).filter(r => r.circle && !marks.includes(r) && r.atoms.every(a => full.has(a)));
+      if (!marks.length && !inside.length) return false;
+      const all = [...marks, ...inside];
+      const set = line => editor.change(d => all.forEach(r => { if (line) d.rings[r.id].line = line; else delete d.rings[r.id].line; }));
+      return { label: atoms.length || bonds.length ? 'Delocalization line' : 'Line', items: [[null, 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']].map(([v, label]) => ({ label, checked: all.every(r => (r.line || null) === v), run: () => set(v) })) };
+    })(),
+    (rings.length > 0 || bonds.length > 1) && { ...command(app, 'structure.circle', rings.length ? 'Aromatic circle' : 'Delocalized curve (allyl)'), checked: rings.length > 0 && rings.every(r => ringFill(doc, r)?.circle) },
     null,
     command(app, 'edit.cut'), command(app, 'edit.copy'), { label: 'Copy as', icon: 'copy-as', items: () => copyAsItems(app) }, command(app, 'edit.duplicate'), command(app, 'edit.delete'),
     null,
@@ -212,6 +239,12 @@ function selectionItems(app, at) {
     several && { label: 'Align', icon: 'align', items: ALIGNMENTS.map(a => a && { label: a[1], run: () => app.run(`arrange.align ${a[0]}`) }) },
     (several || !ofType('text').length) && { label: 'Rotate and flip', icon: 'rotr', items: ['rotateLeft', 'rotateRight', 'flipHorizontal', 'flipVertical'].map(id => command(app, 'arrange.' + id)) },
     molecule && null,
+    molecule && (() => { // warnings of the structure check
+      const ids = components(doc).filter(c => c.some(id => editor.full().has(id))).flat(), quiet = ids.every(id => doc.atoms[id].quiet);
+      return { label: quiet ? 'Show warnings on this molecule again' : 'Ignore warnings on this molecule', run: () => editor.change(d => ids.forEach(id => { if (quiet) delete d.atoms[id].quiet; else d.atoms[id].quiet = true; })) };
+    })(),
+    ofType('text').length > 0 && { label: 'Ignore font warnings', checked: ofType('text').every(o => o.quiet), run: () => { const on = !ofType('text').every(o => o.quiet); editor.change(d => ofType('text').forEach(o => { if (on) d.objects[o.id].quiet = true; else delete d.objects[o.id].quiet; })); } },
+    molecule && { label: 'Compound label', icon: 'compound', items: Object.entries(COMPOUND_KINDS).map(([kind, name]) => ({ label: name, run: () => addCompoundLabels(app, [kind]) })) },
     molecule && { label: 'Select the molecule', run: () => { editor.setTool({ t: 'select' }); editor.selectMolecule(molecule.id); } },
     atoms.length > 1 && command(app, 'structure.clean'),
     atoms.length === 2 && command(app, 'structure.join'),

@@ -35,10 +35,11 @@ export function addGroup(name, formula) {
   groupNames = Object.keys(GROUPS).sort((a, b) => b.length - a.length);
 }
 // Placeholders that are valid labels but have no composition.
+export const GENERIC_NAMES = ['Ar', 'R', 'X', 'Y', 'Z', 'Nu', 'LG', 'EWG', 'EDG', 'L', 'M', 'E'];
 const GENERIC = ['Ar', 'R', 'X', 'Y', 'Z', 'Nu', 'LG', 'EWG', 'EDG', 'L', 'M', 'E'];
 
 /** How many bonds each neutral element makes, lowest first. */
-const VALENCE = {
+export const VALENCE = {
   H: [1], D: [1], B: [3], C: [4], N: [3, 5], O: [2], F: [1], Si: [4], P: [3, 5], S: [2, 4, 6], Cl: [1, 3, 5, 7], Ge: [4], As: [3, 5],
   Se: [2, 4, 6], Br: [1, 3, 5, 7], Te: [2, 4, 6], I: [1, 3, 5, 7]
 };
@@ -173,7 +174,22 @@ export function orientUnits(units) {
 /** Interpret typed text for an atom: a plain element, or a group label. */
 export function readAtomText(str) {
   const s = str.trim();
-  if (!s) return { el: 'C', label: null, charge: 0, h: null, show: false };
+  if (!s) return { el: 'C', label: null, charge: 0, h: null, show: false, isotope: 0, ox: null, brackets: false };
+  // A mass number in front, 13C or [13C], is an isotope written raised (the brackets are kept only when typed).
+  const iso = s.match(/^(\[)?(\d{1,3})([A-Z][a-z]?)(\])?(.*)$/);
+  if (iso && ELEMENTS[iso[3]] && !!iso[1] === !!iso[4] && +iso[2] > 0) {
+    const r = readAtomText(iso[3] + iso[5]);
+    if (r.el !== '*') return { ...r, isotope: +iso[2], brackets: !!iso[1] };
+  }
+  // An oxidation number in Roman numerals, Fe^III or Fe(III), is written raised after the symbol.
+  const ox = s.match(/^([A-Z][a-z]?)(?:\^([−-]?(?:[IVX]{1,6}|0))|\(([−-]?(?:[IVX]{1,6}|0))\))(.*)$/);
+  if (ox && ELEMENTS[ox[1]]) {
+    const r = readAtomText(ox[1] + ox[4]);
+    if (r.el !== '*') return { ...r, ox: (ox[2] || ox[3]).replace('-', '−') };
+  }
+  return { isotope: 0, ox: null, brackets: false, ...readPlain(s) };
+}
+function readPlain(s) {
   const p = parseLabel(s);
   const core = p.core;
   const m = core.match(/^([A-Z][a-z]?)(?:H(\d*))?$/) || (() => {

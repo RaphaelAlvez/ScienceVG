@@ -4,6 +4,7 @@ import { dist } from '../src/core/edit.js';
 import { arrowSpec } from '../src/core/arrow.js';
 import { arrowIcon } from '../src/core/render.js';
 import { grabHandle, dragSelection } from '../src/app/selecting.js';
+import { snapPoint } from '../src/app/snapping.js';
 
 const NAMES = {
   forward: 'Reaction arrow', open: 'Open arrow', resonance: 'Double-headed arrow', equilibrium: 'Equilibrium arrow', reversible: 'Two-way arrows',
@@ -11,7 +12,7 @@ const NAMES = {
 };
 
 function draw(g, doc, to) {
-  const { t, curve, ...look } = g.options, from = g.start;
+  const { t, curve, ...look } = g.options, from = g.from || g.start;
   g.made = addObject(doc, {
     type: 'arrow', ...look, x1: from.x, y1: from.y, x2: to.x, y2: to.y, bend: curve * dist(from, to), w: doc.style.lineWidth, color: g.editor.color,
   }).id;
@@ -19,7 +20,7 @@ function draw(g, doc, to) {
 
 export default {
   id: 'arrow',
-  hint: 'Drag to draw · Drag the middle dot to bend it, an end to make it longer (Alt: move the end freely)',
+  hint: 'Drag to draw · Ends snap to the ends and middles of other lines and arrows · Drag the middle dot to bend it, an end to make it longer (Alt: move the end freely)',
   buttons: Object.entries(NAMES).map(([kind, name]) => {
     const options = arrowSpec(kind);
     return { id: 'arrow.' + kind, name, icon: kind === 'line' ? 'shape-line' : arrowIcon(options), options };
@@ -36,11 +37,15 @@ export default {
   },
   drag(g) {
     if (g.handle) return dragSelection(g);
+    g.from ||= snapPoint(g.doc, g.start, g.editor.k) || g.start; // start on the end or middle of another line
     let to = g.now;
-    if (!g.options.curve) { // straight arrows keep to 15° steps
-      const angle = g.snap(g.angleFrom(g.start)), length = dist(g.start, g.now);
-      to = { x: g.start.x + length * Math.cos(angle), y: g.start.y + length * Math.sin(angle) };
+    const onto = snapPoint(g.doc, g.now, g.editor.k, g.made); // not the arrow being drawn
+    if (onto) to = onto;
+    else if (!g.options.curve) { // straight arrows keep to 15° steps
+      const angle = g.snap(Math.atan2(g.now.y - g.from.y, g.now.x - g.from.x)), length = dist(g.from, g.now);
+      to = { x: g.from.x + length * Math.cos(angle), y: g.from.y + length * Math.sin(angle) };
     }
+    g.snapMarks = [g.from !== g.start && g.from, onto].filter(Boolean);
     g.preview(doc => draw(g, doc, to));
   },
   finished: g => { if (g.made && g.editor.has(g.made)) g.editor.select([g.made]); },

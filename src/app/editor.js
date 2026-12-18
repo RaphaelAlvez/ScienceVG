@@ -1,8 +1,9 @@
 // The canvas: holds the drawing, the selection, the zoom and the undo history, and passes mouse input to the current tool.
 // What each tool does lives in the tools/ folder.
 // Events: 'change' (drawing), 'select', 'tool', 'view' (zoom), 'pointer' (mouse position).
-import { newDoc, pruneRings, pruneCaptions, captionsOn, components, pageTop, pagesHeight, pageAt } from '../core/model.js';
-import { transform, followHosts, withGroups, DEG } from '../core/edit.js';
+import { newDoc, pruneRings, placeCentres, pruneCaptions, captionsOn, components, pageTop, pagesHeight, pageAt } from '../core/model.js';
+import { transform, followHosts, withGroups, DEG, respot } from '../core/edit.js';
+import { placeCompounds } from '../core/compounds.js';
 import { renderDoc, bounds } from '../core/render.js';
 import { arrowMiddle } from '../core/arrow.js';
 import { Gesture } from './gesture.js';
@@ -98,9 +99,13 @@ export class Editor extends EventTarget {
   }
   /** Finish an edit that started from `base`. */
   record(base) {
+    this.applyRules(base);
+    placeCentres(this.doc);
+    respot(JSON.parse(base), this.doc);
     pruneRings(this.doc);
     pruneCaptions(this.doc);
     if (Object.values(this.doc.objects).some(o => o.on)) followHosts(JSON.parse(base), this.doc);
+    if (Object.values(this.doc.objects).some(o => o.compound)) placeCompounds(this.doc, JSON.parse(base), this.compoundText);
     const changed = JSON.stringify(this.doc) !== base;
     if (changed) {
       this.undoStack.push(base);
@@ -112,7 +117,36 @@ export class Editor extends EventTarget {
     this.emit('select');
     if (changed) this.emit('change');
   }
-  has(id) { return !!(this.doc.atoms[id] || this.doc.bonds[id] || this.doc.objects[id]); }
+  /** Let plugins tidy the drawing (see registry.rules). A rule that fails is skipped. */
+  applyRules(base) {
+    if (!this.registry?.rules.size) return;
+    const before = JSON.parse(base);
+    for (const rule of this.registry.rules.values()) {
+      try { rule.fix(this.doc, before); } catch (e) { console.error(`The rule ${rule.id} failed:`, e); }
+    }
+  }
+  /** Bring compound labels up to date outside an edit, such as when PubChem answers. */
+  applyCompounds() {
+    placeCompounds(this.doc, null, this.compoundText);
+    this.render();
+    this.emit('change');
+  }
+  /** Make atoms and their bonds blink for a moment, such as the ring system Clean up kept straight. */
+  flash(ids, ms = 1800) {
+    // ids, or { ref, axis, link, chain }: the reference (orange), a bond put across or upright (red), bonds side chains
+    // turned about (blue) and those chains (green). Bonds between atoms of a group blink with them.
+    const groups = Array.isArray(ids) ? { ref: ids } : ids;
+    this.flashing = new Map();
+    for (const kind of ['chain', 'ref', 'link', 'axis']) {
+      const set = new Set(groups[kind] || []);
+      for (const b of Object.values(this.doc.bonds)) if (set.has(b.a) && set.has(b.b)) set.add(b.id);
+      for (const id of set) this.flashing.set(id, kind);
+    }
+    this.drawOverlay();
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => { this.flashing = null; this.drawOverlay(); }, ms);
+  }
+  has(id) { return !!(this.doc.atoms[id] || this.doc.bonds[id] || this.doc.objects[id] || this.doc.rings[id]?.circle); } // rings: circles and curves
   /** Forget selected or hovered things that no longer exist. */
   prune() {
     for (const id of this.sel) if (!this.has(id)) this.sel.delete(id);
@@ -225,6 +259,7 @@ export class Editor extends EventTarget {
 
   /* =================== drawing =================== */
   render() {
+    placeCentres(this.doc); // centre atoms follow their ring while it is dragged
     const { w, h: one, count } = this.doc.page, h = pagesHeight(this.doc);
     this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     this.svg.querySelector('.sheets').innerHTML = Array.from({ length: count }, (_, i) => `<rect class="sheet" x="0" y="${pageTop(this.doc, i)}" width="${w}" height="${one}"/>`).join('');

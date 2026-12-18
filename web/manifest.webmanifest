@@ -1,0 +1,31 @@
+{
+  "name": "ScienceVG",
+  "short_name": "ScienceVG",
+  "description": "Draw chemical structures, reaction schemes and scientific figures as SVG.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0b6b70",
+  "categories": ["education", "productivity", "graphics"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "image/svg+xml": [".svg"],
+        "chemical/x-cdxml": [".cdxml"],
+        "chemical/x-cdx": [".cdx"],
+        "chemical/x-mdl-molfile": [".mol"],
+        "chemical/x-mdl-sdfile": [".sdf", ".sd"]
+      }
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
