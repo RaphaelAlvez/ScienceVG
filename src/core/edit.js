@@ -397,6 +397,88 @@ export function fourBondAngles(a, nb, adj) {
   return out;
 }
 
+/** Whether a bond is part of a ring: its two atoms stay connected without it. */
+function inCycle(adj, from, to, bond) {
+  const seen = new Set([from]), todo = [from];
+  while (todo.length) for (const n of adj[todo.pop()]) {
+    if (n.b.id === bond || seen.has(n.o.id)) continue;
+    if (n.o.id === to) return true;
+    seen.add(n.o.id);
+    todo.push(n.o.id);
+  }
+  return false;
+}
+
+/**
+ * Rebuild everything outside rings bond by bond from the relaxed shape: exact bond lengths, 120° chains that zig-zag,
+ * straight triple bonds, and each ring system moved as one rigid piece. Relaxing alone leaves long chains slowly
+ * curving, because small errors at each atom add up.
+ */
+function layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L) {
+  const R = Object.fromEntries(comp.map(id => [id, { id, x: doc.atoms[id].x, y: doc.atoms[id].y }])); // the relaxed shape
+  const dirR = (u, v) => ang(R[u], R[v]), at = id => doc.atoms[id], dir = (u, v) => ang(at(u), at(v));
+  const norm = t => Math.atan2(Math.sin(t), Math.cos(t));
+  // ring systems: atoms joined by ring bonds
+  const unitOf = {};
+  for (const id of comp) if (ringAtoms.has(id) && !unitOf[id]) {
+    const unit = [id], todo = [id];
+    unitOf[id] = unit;
+    while (todo.length) for (const n of adj[todo.pop()]) if (inRing.has(n.b.id) && !unitOf[n.o.id]) { unitOf[n.o.id] = unit; unit.push(n.o.id); todo.push(n.o.id); }
+  }
+  const placed = new Set(), turn = {}, parent = {}, queue = [];
+  const put = (id, x, y, t, from) => { at(id).x = x; at(id).y = y; turn[id] = t; parent[id] = from; placed.add(id); queue.push(id); };
+  const placeUnit = (unit, anchor, x, y, t, from) => { // move a ring system rigidly so `anchor` lands on (x, y), turned by t
+    const cs = Math.cos(t), sn = Math.sin(t);
+    for (const id of unit) {
+      const dx = R[id].x - R[anchor].x, dy = R[id].y - R[anchor].y;
+      put(id, x + dx * cs - dy * sn, y + dx * sn + dy * cs, t, id === anchor ? from : null);
+    }
+  };
+  // start from the biggest ring system, or else from the atom with the most bonds
+  const units = [...new Set(Object.values(unitOf))].sort((a, b) => b.length - a.length);
+  if (units.length) placeUnit(units[0], units[0][0], R[units[0][0]].x, R[units[0][0]].y, 0, null);
+  else {
+    const root = [...comp].sort((a, b) => adj[b].length - adj[a].length)[0], first = adj[root][0].o.id, t = dirR(root, first);
+    put(first, R[root].x + Math.cos(t) * L, R[root].y + Math.sin(t) * L, 0, root); // one bond as drawn, then the rest from it
+    put(root, R[root].x, R[root].y, 0, first);
+    queue.reverse();
+  }
+  while (queue.length) {
+    const u = queue.shift(), p = parent[u], nb = adj[u].map(n => n.o.id), kids = nb.filter(v => !placed.has(v));
+    if (!kids.length) continue;
+    const want = {}; // the direction of each new bond
+    if (unitOf[u] || p == null || adj[u].length > 4) { // keep the relaxed directions, turned with the atom
+      for (const v of kids) want[v] = dirR(u, v) + turn[u];
+    } else if (isLinear(u)) {
+      for (const v of kids) want[v] = dir(u, p) + Math.PI;
+    } else if (adj[u].length <= 3) {
+      // the chain goes on at 120°, away from the atom before (a zig-zag); a branch takes the other 120°
+      // the atom before p along the chain: p's own parent, or (at the start) its other placed neighbour
+      const back = dir(u, p), g = parent[p] != null && parent[p] !== u ? parent[p] : adj[p].map(n => n.o.id).find(x => x !== u && placed.has(x));
+      const options = [back + 120 * DEG, back - 120 * DEG];
+      const size = v => branchOf(adj, u, v)?.size ?? Infinity, main = [...kids].sort((a, b) => size(b) - size(a))[0];
+      let pick;
+      if (g != null && !unitOf[p] && adj[p].length <= 3 && !isLinear(p)) {
+        const side = t => Math.sign(Math.cos(back) * Math.sin(t) - Math.sin(back) * Math.cos(t));
+        const gSide = Math.sign(Math.cos(back) * (at(g).y - at(u).y) - Math.sin(back) * (at(g).x - at(u).x));
+        pick = options.find(t => side(t) !== gSide) ?? options[0];
+      } else pick = norm(dirR(u, main) - dirR(u, p)) > 0 ? options[0] : options[1]; // keep the side it was drawn on
+      want[main] = pick;
+      for (const v of kids) if (v !== main) want[v] = pick === options[0] ? options[1] : options[0];
+    } else { // four bonds: the layout chosen for them, turned so the bond already placed fits
+      const order = [...adj[u]].sort((a, b) => dirR(u, a.o.id) - dirR(u, b.o.id)), nbR = order.map(n => ({ ...n, o: R[n.o.id] }));
+      const out = fourBondAngles(R[u], nbR, adj) || order.map(n => dirR(u, n.o.id)), i = order.findIndex(n => n.o.id === p);
+      const t = dir(u, p) - out[i];
+      order.forEach((n, j) => { if (kids.includes(n.o.id)) want[n.o.id] = out[j] + t; });
+    }
+    for (const v of kids) {
+      const x = at(u).x + Math.cos(want[v]) * L, y = at(u).y + Math.sin(want[v]) * L;
+      if (unitOf[v]) placeUnit(unitOf[v], v, x, y, norm(want[v] + Math.PI - dirR(v, u)), u); // the ring's bond back points at u
+      else put(v, x, y, norm(want[v] - dirR(u, v)), u);
+    }
+  }
+}
+
 /** Regularise bond lengths and angles, starting from the current shape. */
 export function cleanUp(doc, ids) {
   const adj = adjacency(doc), L = doc.style.bondLength;
@@ -422,7 +504,42 @@ export function cleanUp(doc, ids) {
       linked.add(key(i, j));
       cons.push([i, j, r, k]);
     };
+    // bonds in rings, and atoms that sit in a ring or are linear (triple bonds, C=C=C)
+    const inRing = new Set(), ringAtoms = new Set(), isLinear = id => adj[id].length === 2 && (adj[id].some(n => n.b.order === 3) || adj[id].every(n => n.b.order === 2));
+    for (const id of comp) for (const n of adj[id]) if (id < n.o.id && inCycle(adj, id, n.o.id, n.b.id)) {
+      inRing.add(n.b.id);
+      ringAtoms.add(id).add(n.o.id);
+    }
+    const open = id => !ringAtoms.has(id) && !isLinear(id) && adj[id].length <= 4;
+    // a chain drawn as a straight line cannot bend by itself: start it as a zig-zag
+    const depth = { [comp[0]]: 0 }, todo = [comp[0]];
+    while (todo.length) {
+      const v = todo.shift();
+      for (const n of adj[v]) if (!(n.o.id in depth)) { depth[n.o.id] = depth[v] + 1; todo.push(n.o.id); }
+    }
+    for (const id of comp) {
+      if (adj[id].length !== 2 || !open(id)) continue;
+      const a = doc.atoms[id], [p, q] = adj[id].map(n => n.o).sort((u, v) => depth[u.id] - depth[v.id]);
+      const t = Math.abs(Math.atan2(Math.sin(ang(a, q) - ang(p, a)), Math.cos(ang(a, q) - ang(p, a))));
+      if (t > 10 * DEG) continue; // already bent
+      const d = Math.hypot(q.x - p.x, q.y - p.y) || 1, s = depth[id] % 2 ? 0.3 : -0.3;
+      a.x += -(q.y - p.y) / d * L * s;
+      a.y += (q.x - p.x) / d * L * s;
+    }
     for (const id of comp) for (const n of adj[id]) link(idx.get(id), idx.get(n.o.id), L, 0.5);
+    // each chain bond a–b–c–d: in a plain chain d goes to the far side (a zig-zag); at branches each end keeps its side.
+    // Without this every bond may fold either way, and small errors add up to a curved chain.
+    const side = (b, c, p) => Math.sign((c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x));
+    for (const id of comp) for (const n of adj[id]) {
+      const b = doc.atoms[id], c = n.o;
+      if (id > c.id || inRing.has(n.b.id) || !open(id) || !open(c.id)) continue;
+      const plain = adj[id].length === 2 && adj[c.id].length === 2;
+      for (const m of adj[id]) for (const o of adj[c.id]) {
+        if (m.o.id === c.id || o.o.id === id || m.o.id === o.o.id) continue;
+        const trans = plain || side(b, c, m.o) !== side(b, c, o.o);
+        link(idx.get(m.o.id), idx.get(o.o.id), trans ? Math.sqrt(7) * L : 2 * L, 0.25);
+      }
+    }
     for (const id of comp) {
       const a = doc.atoms[id], nb = [...adj[id]].sort((p, q) => ang(a, p.o) - ang(a, q.o)), k = nb.length;
       if (k < 2) continue;
@@ -476,6 +593,7 @@ export function cleanUp(doc, ids) {
         P[q].y -= my * 0.25;
       }
     }
+    layoutChains(doc, comp, adj, inRing, ringAtoms, isLinear, L);
     let re = 0, im = 0; // turn so most bonds sit on 30° directions
     for (const id of comp) for (const n of adj[id]) if (id < n.o.id) {
       const t = ang(doc.atoms[id], n.o) * 12;

@@ -165,3 +165,21 @@ test('clean up: triple bonds and cumulated double bonds come out straight', asyn
     for (let i = 0; i < 8; i++) assert.ok(Math.abs(Math.hypot(A[i + 1].x - A[i].x, A[i + 1].y - A[i].y) - L) < L * 0.02);
   }
 });
+
+test('clean up: long chains become an exact zig-zag, whatever shape they were drawn in', async () => {
+  const { cleanUp } = await import('../src/core/edit.js');
+  const turn = (a, b, c) => { let t = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x); return Math.atan2(Math.sin(t), Math.cos(t)) * 180 / Math.PI; };
+  const shapes = { line: i => [i, 0], curve: i => [Math.cos(i / 9) * 8, Math.sin(i / 9) * 8], zigzag: i => [i * 0.87, (i % 2) * 0.5] };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const doc = newDoc(), L = doc.style.bondLength, A = [];
+    for (let i = 0; i < 30; i++) { const [x, y] = shape(i); A.push(addAtom(doc, x * L, y * L)); }
+    for (let i = 0; i < 29; i++) addBond(doc, A[i].id, A[i + 1].id);
+    cleanUp(doc);
+    for (let i = 1; i < 29; i++) {
+      const t = turn(A[i - 1], A[i], A[i + 1]), before = turn(A[Math.max(0, i - 2)], A[Math.max(1, i - 1)], A[i]);
+      assert.ok(Math.abs(Math.abs(t) - 60) < 0.5, `${name}: atom ${i} turns ${t}°`);
+      if (i > 1) assert.ok(Math.sign(t) !== Math.sign(before), `${name}: atom ${i} does not zig-zag`);
+    }
+    for (let i = 0; i < 29; i++) assert.ok(Math.abs(Math.hypot(A[i + 1].x - A[i].x, A[i + 1].y - A[i].y) - L) < L * 0.005, `${name}: bond ${i}`);
+  }
+});
