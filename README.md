@@ -1,21 +1,21 @@
 # ScienceVG
 
-An image editor mainly focused on chemical structures. the idea was to build something based on SVG while keeping it very powerfull to make images on the same grade of other well established editors.
+An image editor mainly focused on chemical structures. The idea was to build something based on SVG while keeping it powerful enough to make images to the same standard as other well-established editors.
 
-This project was completly vibe coded for my needs and I understand that some people are not confortable using tools mainly developed with AI.
+This project was completely vibe coded for my needs and I understand that some people are not comfortable using tools mainly developed with AI.
 
-Because confidentiality matters in science, ScienceVG never sends your drawings anywhere. Everything runs on your computer. Data leaves it only when you use a plugin that looks something up online, such as PubChem, and ScienceVG asks you before the first time. Your open drawings, settings and any backups you make are kept in this browser on your computer, and you can turn that off. Your files are saved wherever you save them.
+Because confidentiality matters in science, ScienceVG never sends your drawings anywhere. Everything runs on your computer. Data leaves it only when you use a plugin that looks something up online, such as PubChem, and ScienceVG asks you before the first time. Your open drawings, settings and any backups you make are kept in your browser on your computer, and you can turn that off. Your files are saved wherever you save them.
 
-App is available online at **[Open ScienceVG online](https://raphaelalvez.github.io/ScienceVG/)**, with nothing to install. To keep it as an local app, with its own window and icon and working offline, click **Install app** at the top right (or the install icon in the address bar) in Chrome or Edge. You can also download this repo and run the "ScienceVG.html" file locally.
+**[Open ScienceVG online](https://raphaelalvez.github.io/ScienceVG/)**, with nothing to install. To keep it as a local app, with its own window and icon and working offline, click **Install app** at the top right (or the install icon in the address bar) in Chrome or Edge. You can also download this repo and build "ScienceVG.html", a single file that runs locally (see [how to build it](FEATURES.md#running-it-from-the-source)).
 
-ScienceVG (ScVG for short) is a chemical structure editor whose files are ordinary SVG pictures. A saved drawing opens in Illustrator, Inkscape or any browser, and opens again in ScienceVG as editable chemistry. You can also paste images into Microsft Word and PowerPoint and when needed copy them back into ScVG for editing.
+ScienceVG (ScVG for short) is a chemical structure editor whose files are ordinary SVG pictures. A saved drawing opens in Illustrator, Inkscape or any browser, and opens again in ScienceVG as editable chemistry. You can also paste images into Microsoft Word and PowerPoint and, when needed, copy them back into ScVG for editing.
 
-To get started, some support to other formats such as .cdxml, .cdx, .mol and .sdf is included but the goal is to make this an independent editor.
-But don't worry. You can still export it back so your suppervisor doesn't need to change apps.
+To make switching easier, some support for other formats such as .cdxml, .cdx, .mol and .sdf is included but the goal is to make this an independent editor.
+But don't worry. You can still export your drawings back so your supervisor doesn't need to change apps.
 
 It is built to be extended. Tools, file formats, abbreviations and shortcuts each live in their own folder or file, and plugins can be installed while the program is running.
 
-This is a work in progress so file format and app layout may still change.
+This is a work in progress, so the file format and app layout may still change.
 
 ## What it does
 
@@ -32,7 +32,7 @@ This is a work in progress so file format and app layout may still change.
 
 
 - Everything you expect from an image editor and a chemical structure drawing app is here.
-  - Group, rotate, allign, connect arrows and shapes, etc
+  - Group, rotate, align, connect arrows and shapes, etc.
   <img width="429" height="49" alt="image" src="https://github.com/user-attachments/assets/a8decd23-40b9-469d-9c1c-2d2bd6ac7115" />
   <img width="825" height="56" alt="image" src="https://github.com/user-attachments/assets/a0299cd9-bdff-432b-a775-4db9b6392af0" />
 
