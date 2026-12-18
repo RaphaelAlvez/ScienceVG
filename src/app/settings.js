@@ -11,6 +11,8 @@ export const DEFAULTS = {
   newDrawing: { preset: 'ACS Document 1996', page: 'A4', landscape: false, showTerminalC: false, linearC: 'C', style: null },
   // recovery: keep the open drawings so they come back after the window closes; every: minutes between backups (0: never)
   backup: { recovery: true, every: 0, keep: 10 },
+  // online services the user said may get data without asking each time (their addresses)
+  online: { allowed: [] },
 };
 
 export class Settings extends EventTarget {

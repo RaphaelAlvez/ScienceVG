@@ -62,6 +62,7 @@ The parts of `app.editor` you will use most:
 - `editor.selected('atoms')` lists the selected atoms (also `'bonds'` and `'objects'`). `editor.select(ids)` changes the selection.
 - Any object can carry `data`, plain JSON of your own (at most 4000 characters), and `link`, the id of another object. Both are saved with the drawing, and `link` follows when ids change on copy and paste.
 - `editor.addEventListener('change', ...)` runs after every edit. `'select'`, `'tool'` and `'view'` work the same way.
+- Use `fetch` to reach the internet. The first time a session sends anything to a site other than ScienceVG's own, the user is asked whether to send it, and can tick "Don't ask again" (undone in Settings > Online services). If they say no, `fetch` rejects with an error whose `declined` is true and whose message says nothing was sent. Show that message as it is, not as a connection problem.
 
 ## Examples
 

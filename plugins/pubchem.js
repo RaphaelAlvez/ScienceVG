@@ -68,7 +68,7 @@ export function pickDensity(values) {
 
 async function json(url, init) {
   let response;
-  try { response = await fetch(url, init); } catch { throw new Error('PubChem could not be reached. Check the internet connection.'); }
+  try { response = await fetch(url, init); } catch (e) { throw e.declined ? e : new Error('PubChem could not be reached. Check the internet connection.'); }
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(response.status === 503 ? 'PubChem is busy. Try again in a moment.' : `PubChem answered with an error (${response.status}).`);
   return response.json();
@@ -237,7 +237,7 @@ function openWindow(app) {
       const { doc } = await app.registry.importers.get('molfile').read(new Uint8Array(await r.arrayBuffer()));
       app.files.place(core.model.normalize(withoutHydrogens(doc)));
       dialog.close();
-    } catch (e) { status.textContent = e.message.startsWith('PubChem') ? e.message : 'The structure could not be read: ' + e.message; }
+    } catch (e) { status.textContent = e.declined || e.message.startsWith('PubChem') ? e.message : 'The structure could not be read: ' + e.message; }
   }
   async function copyCard() {
     const text = [current.name, ...cardLines(current).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`)].join('\n');

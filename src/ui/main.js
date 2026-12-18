@@ -28,6 +28,7 @@ import { drawPane } from './properties.js';
 import { listenToKeys } from './keyboard.js';
 import { listenToRightClicks } from './context-menu.js';
 import { setUpInstall } from '../app/install.js';
+import { setUpOutsideGuard } from '../app/outside.js';
 
 /** The program as a whole. Commands and plugins receive this object. */
 const app = { version: '0.2.0', core, registry: new Registry(), settings: new Settings() };
@@ -49,6 +50,7 @@ app.ui = {
   showAbbreviations: () => showAbbreviations(app),
   showSettings: section => showSettings(app, section),
 };
+setUpOutsideGuard(app); // before any plugin runs
 app.files = new Files(app);
 app.plugins = new Plugins(app);
 

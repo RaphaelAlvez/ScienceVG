@@ -3,6 +3,7 @@ import { PRESETS, PAGES, FONTS } from '../core/model.js';
 import { applyStyle } from '../core/edit.js';
 import { h, field } from './dom.js';
 import { openDialog } from './dialogs.js';
+import { serviceName } from '../app/outside.js';
 
 const SIZES = [
   ['bondLength', 'Bond length (pt)'], ['lineWidth', 'Line width (pt)'], ['boldWidth', 'Bold width (pt)'], ['bondSpacing', 'Double bond spacing (% of bond)'],
@@ -122,7 +123,21 @@ export function showSettings(app, start = 'Clean up') {
     ];
   }
 
-  const SECTIONS = { 'Clean up': cleanUp, 'This drawing': drawing, Page: page, Backups: backups };
+  /* ---------- online services ---------- */
+  function online() {
+    const allowed = settings.get('online').allowed || [];
+    const forget = host => { settings.set('online', { allowed: allowed.filter(x => x !== host) }); show('Online services'); };
+    return [
+      ...heading('Online services', 'Some commands and plugins send data to services outside ScienceVG, such as PubChem. Before the first time each service gets data, ScienceVG asks. These services may get data without asking:'),
+      allowed.length ? h('div', { className: 'entries' }, ...allowed.map(host => h('div', { className: 'entry' },
+        h('div', {}, h('b', { textContent: serviceName(host) }), serviceName(host) === host ? null : h('div', { className: 'note-text', textContent: host })),
+        h('button', { className: 'btn', textContent: 'Ask again', ariaLabel: `Ask again before sending data to ${serviceName(host)}`, onclick: () => forget(host) }))))
+        : h('p', { className: 'note-text', textContent: 'None. ScienceVG asks every time a service is first used after starting.' }),
+      allowed.length > 1 ? h('div', { className: 'row end' }, h('button', { className: 'btn', textContent: 'Ask again for all', onclick: () => { settings.set('online', { allowed: [] }); show('Online services'); } })) : null,
+    ];
+  }
+
+  const SECTIONS = { 'Clean up': cleanUp, 'This drawing': drawing, Page: page, Backups: backups, 'Online services': online };
   const body = h('div', { className: 'settings-body' }), nav = h('div', { className: 'settings-nav', role: 'tablist', ariaLabel: 'Settings' });
   function show(name) {
     body.replaceChildren(...SECTIONS[name]().filter(Boolean));

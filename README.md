@@ -37,6 +37,8 @@ This is a work in progress so file format and app layout may still change.
   <img width="825" height="56" alt="image" src="https://github.com/user-attachments/assets/a0299cd9-bdff-432b-a775-4db9b6392af0" />
 
 
+See **[everything it does](FEATURES.md)** for the full list of features, limits and how to build it from the source.
+
 ## Drawings in Word
 
 1. Select the drawing, copy it and paste it into Word.
