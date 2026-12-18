@@ -6,7 +6,8 @@ const FILES = ['./', './manifest.webmanifest', './icon.svg', './icon-192.png', '
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
 });
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('activate', event => event.waitUntil( // copies kept by earlier versions go
+  caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 
 self.addEventListener('fetch', event => {
   const request = event.request;
@@ -14,7 +15,7 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, { cache: 'no-cache' }); // ask the server, not the browser's saved copy
       if (response.ok) cache.put(request.mode === 'navigate' ? './' : request, response.clone());
       return response;
     } catch {

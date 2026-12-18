@@ -3,7 +3,7 @@
 // opens drawings from the computer's Open with menu.
 export function setUpInstall(app, titleBar) {
   if (!/^https?:$/.test(location.protocol)) return;
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'manifest', href: 'manifest.webmanifest' }));
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'manifest', href: 'manifest.webmanifest?v=' + (typeof __WEB_VERSION__ === 'string' ? __WEB_VERSION__ : '') }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // offline use is a bonus
 
   // The browser offers installing; a button in the title bar asks it to.
