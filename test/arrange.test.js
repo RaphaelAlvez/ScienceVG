@@ -104,3 +104,64 @@ test('colours with opacity', async () => {
   assert.deepEqual(documentColors(doc), ['#c0392b', '#ffd43b80']);
   void r;
 });
+
+test('clean up: a carbon with four branches has its main chain at 120° and the two smaller branches 60° apart', async () => {
+  const { cleanUp, fourBondAngles } = await import('../src/core/edit.js');
+  const { adjacency } = await import('../src/core/model.js');
+  const doc = newDoc(), L = doc.style.bondLength, c = addAtom(doc, 100, 100);
+  const arm = (dx, dy, n) => { let prev = c; const out = []; for (let i = 1; i <= n; i++) { const a = addAtom(doc, 100 + dx * L * i, 100 + dy * L * i + (i % 2) * 3); addBond(doc, prev.id, a.id); out.push(a); prev = a; } return out; };
+  const [left] = arm(-1, 0, 3), [right] = arm(1, 0, 4), [up] = arm(0, -1, 1), [down] = arm(0, 1, 1); // drawn as a cross
+  cleanUp(doc);
+  const angle = (p, q) => { const t = Math.abs(Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(q.y - c.y, q.x - c.x)) * 180 / Math.PI; return Math.round(t > 180 ? 360 - t : t); };
+  const close = (got, want) => assert.ok(Math.abs(got - want) <= 3, `${got}° is not ${want}°`);
+  close(angle(left, right), 120);
+  close(angle(up, down), 60);
+  close(angle(left, up) + angle(right, up) + angle(left, down) + angle(right, down), 90 + 90 + 150 + 150);
+  // the small branches are on the side away from the main chain
+  const mid = { x: (left.x + right.x) / 2 - c.x, y: (left.y + right.y) / 2 - c.y }, small = { x: (up.x + down.x) / 2 - c.x, y: (up.y + down.y) / 2 - c.y };
+  assert.ok(mid.x * small.x + mid.y * small.y < 0);
+  // in a ring, the usual angles stay
+  const ring = newDoc(), r = [0, 1, 2, 3, 4, 5].map(i => addAtom(ring, Math.cos(i * Math.PI / 3) * 14, Math.sin(i * Math.PI / 3) * 14));
+  r.forEach((a, i) => addBond(ring, a.id, r[(i + 1) % 6].id));
+  const m1 = addAtom(ring, 30, -5), m2 = addAtom(ring, 30, 5);
+  addBond(ring, r[0].id, m1.id); addBond(ring, r[0].id, m2.id);
+  const adj = adjacency(ring);
+  assert.equal(fourBondAngles(r[0], adj[r[0].id], adj), null);
+});
+
+test('join atoms: two fragments become one molecule, or a chain closes into a ring', async () => {
+  const { joinAtoms } = await import('../src/core/edit.js');
+  const { components } = await import('../src/core/model.js');
+  // a long chain and a short one: the short one moves
+  const doc = newDoc(), chain = [0, 1, 2, 3].map(i => addAtom(doc, i * 20, 0));
+  chain.slice(1).forEach((a, i) => addBond(doc, chain[i].id, a.id));
+  const s1 = addAtom(doc, 200, 200), s2 = addAtom(doc, 220, 200, { el: 'O' });
+  addBond(doc, s1.id, s2.id);
+  assert.equal(joinAtoms(doc, s1.id, chain[3].id), null);
+  assert.equal(components(doc).length, 1);
+  assert.equal(Object.keys(doc.atoms).length, 5);
+  assert.deepEqual([doc.atoms[chain[3].id].x, doc.atoms[chain[3].id].y], [60, 0]); // the long chain stayed
+  assert.deepEqual([doc.atoms[s2.id].x, doc.atoms[s2.id].y], [80, 0]);
+  // the ends of a five-atom chain close into a ring of four
+  const ring = newDoc(), r = [0, 1, 2, 3, 4].map(i => addAtom(ring, i * 20, i % 2 * 10));
+  r.slice(1).forEach((a, i) => addBond(ring, r[i].id, a.id));
+  joinAtoms(ring, r[0].id, r[4].id);
+  assert.equal(Object.keys(ring.atoms).length, 4);
+  assert.equal(Object.keys(ring.bonds).length, 4);
+  // bonded atoms are refused, and nothing changes
+  assert.match(joinAtoms(ring, r[1].id, r[2].id), /bonded/);
+  assert.equal(Object.keys(ring.atoms).length, 4);
+});
+
+test('clean up: triple bonds and cumulated double bonds come out straight', async () => {
+  const { cleanUp } = await import('../src/core/edit.js');
+  const turn = (a, b, c) => { const t = Math.abs(Math.atan2(a.y - b.y, a.x - b.x) - Math.atan2(c.y - b.y, c.x - b.x)) * 180 / Math.PI; return t > 180 ? 360 - t : t; };
+  for (const order of [i => (i % 2 ? 1 : 3), () => 2]) {
+    const doc = newDoc(), L = doc.style.bondLength, A = [];
+    for (let i = 0; i < 9; i++) A.push(addAtom(doc, i * L * 0.87, (i % 2) * L * 0.5)); // drawn as a zig-zag
+    for (let i = 0; i < 8; i++) addBond(doc, A[i].id, A[i + 1].id, { order: order(i) });
+    cleanUp(doc);
+    for (let i = 1; i < 8; i++) assert.ok(turn(A[i - 1], A[i], A[i + 1]) > 179.5, `atom ${i} is at ${turn(A[i - 1], A[i], A[i + 1])}°`);
+    for (let i = 0; i < 8; i++) assert.ok(Math.abs(Math.hypot(A[i + 1].x - A[i].x, A[i + 1].y - A[i].y) - L) < L * 0.02);
+  }
+});

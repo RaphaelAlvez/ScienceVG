@@ -154,7 +154,13 @@ export function mergeOverlaps(doc, moved) {
     const a = doc.atoms[id];
     if (!a) continue;
     const t = atomNear(doc, a, doc.style.bondLength * 0.2, moved);
-    if (!t) continue;
+    if (t) fuseAtom(doc, id, t);
+  }
+}
+
+/** Make atom `id` part of atom `t`: its bonds, ring and captions move to `t`, and a label wins over a plain carbon. */
+function fuseAtom(doc, id, t) {
+    const a = doc.atoms[id];
     if (t.el === 'C' && !t.label && (a.el !== 'C' || a.label))
       for (const k of ['el', 'label', 'charge', 'h', 'show', 'radical', 'lone', 'isotope']) t[k] = a[k];
     t.hl ||= a.hl;
@@ -171,7 +177,29 @@ export function mergeOverlaps(doc, moved) {
       else if (b.a === id) b.a = t.id; else b.b = t.id;
     }
     delete doc.atoms[id];
+}
+
+/**
+ * Make two atoms one. From two molecules, the smaller molecule moves so its atom lands on the other one (joining
+ * fragments); in one molecule, the joined atom sits halfway (closing a ring). Returns an error text, or null.
+ */
+export function joinAtoms(doc, id1, id2) {
+  if (findBond(doc, id1, id2)) return 'These atoms are bonded to each other. Pick two atoms that are not.';
+  const parts = components(doc), part = id => parts.find(c => c.includes(id)) || [id];
+  let [keep, go] = [id1, id2];
+  const p1 = part(id1), p2 = part(id2);
+  const a = doc.atoms[keep], b = doc.atoms[go];
+  if (p1 !== p2 && p1.length < p2.length) [keep, go] = [id2, id1];
+  const t = doc.atoms[keep], m = doc.atoms[go];
+  if (part(keep) !== part(go)) { // move the whole smaller molecule
+    const dx = t.x - m.x, dy = t.y - m.y;
+    for (const id of part(go)) { doc.atoms[id].x += dx; doc.atoms[id].y += dy; }
+  } else {
+    t.x = (a.x + b.x) / 2;
+    t.y = (a.y + b.y) / 2;
   }
+  fuseAtom(doc, go, t);
+  return null;
 }
 
 /** Apply a point map. `scale` resizes shapes and text boxes, but not the letters in them. `mirror` keeps stereochemistry by swapping wedges and hashes. */
@@ -330,13 +358,65 @@ export function align(doc, ids, how) {
 /** Average position of some points. */
 const centroid = P => ({ x: P.reduce((s, p) => s + p.x, 0) / P.length, y: P.reduce((s, p) => s + p.y, 0) / P.length });
 
+/** The atoms that hang from `from` on the far side of `centre`, or null if the branch comes back to `centre` (a ring). */
+function branchOf(adj, centre, from) {
+  const others = new Set(adj[centre].map(n => n.o.id).filter(id => id !== from)), seen = new Set([centre, from]), todo = [from];
+  while (todo.length) for (const n of adj[todo.pop()]) {
+    if (others.has(n.o.id)) return null; // reached another bond of the centre
+    if (!seen.has(n.o.id)) { seen.add(n.o.id); todo.push(n.o.id); }
+  }
+  seen.delete(centre);
+  return seen;
+}
+
+/**
+ * Directions for the four bonds of an atom outside rings, as chemists draw them: the two biggest branches form the
+ * main chain at 120°, the two smaller ones are 60° apart on the other side, each 90° from its nearer main bond.
+ * Returns a target angle (radians) for each neighbour in `nb`, or null when this does not apply.
+ */
+export function fourBondAngles(a, nb, adj) {
+  const branches = nb.map(n => branchOf(adj, a.id, n.o.id));
+  if (branches.some(s => s === null)) return null;
+  const sizes = branches.map(s => s.size);
+  const dir = nb.map(n => ang(a, n.o)), diff = (p, q) => Math.abs(Math.atan2(Math.sin(p - q), Math.cos(p - q)));
+  // the biggest branch, then the one that is most in line with it among the next biggest
+  const order = nb.map((_, i) => i).sort((p, q) => sizes[q] - sizes[p]), m1 = order[0];
+  const rest = order.slice(1), best = Math.max(...rest.map(i => sizes[i]));
+  const m2 = rest.filter(i => sizes[i] === best).sort((p, q) => diff(dir[q], dir[m1]) - diff(dir[p], dir[m1]))[0];
+  const small = order.filter(i => i !== m1 && i !== m2);
+  // keep the current sides: the main chain's middle direction, and which side of it the first main bond is on
+  const mid = Math.atan2(Math.sin(dir[m1]) + Math.sin(dir[m2]), Math.cos(dir[m1]) + Math.cos(dir[m2]));
+  const side = Math.sin(dir[m1] - mid) >= 0 ? 1 : -1, out = [];
+  out[m1] = mid + side * 60 * DEG;
+  out[m2] = mid - side * 60 * DEG;
+  const spots = [mid + Math.PI - side * 30 * DEG, mid + Math.PI + side * 30 * DEG]; // the first one is next to m1
+  const keep = diff(dir[small[0]], spots[0]) + diff(dir[small[1]], spots[1]) <= diff(dir[small[0]], spots[1]) + diff(dir[small[1]], spots[0]);
+  out[small[0]] = spots[keep ? 0 : 1];
+  out[small[1]] = spots[keep ? 1 : 0];
+  out.branches = branches;
+  return out;
+}
+
 /** Regularise bond lengths and angles, starting from the current shape. */
 export function cleanUp(doc, ids) {
   const adj = adjacency(doc), L = doc.style.bondLength;
   for (const comp of components(doc, adj)) {
     if (comp.length < 2 || (ids && !comp.some(i => ids.has(i)))) continue;
-    const P = comp.map(i => doc.atoms[i]), idx = new Map(comp.map((id, i) => [id, i])), c0 = centroid(P);
-    const cons = [], linked = new Set(), key = (i, j) => i < j ? i * 1e4 + j : j * 1e4 + i;
+    const c0 = centroid(comp.map(i => doc.atoms[i])); // where the molecule stays
+    for (const id of comp) {
+      const a = doc.atoms[id], nb = [...adj[id]].sort((p, q) => ang(a, p.o) - ang(a, q.o));
+      const four = nb.length === 4 ? fourBondAngles(a, nb, adj) : null;
+      if (four) nb.forEach((n, i) => {
+        const t = four[i] - ang(a, n.o), cs = Math.cos(t), sn = Math.sin(t);
+        for (const b of four.branches[i]) {
+          const p = doc.atoms[b], x = p.x - a.x, y = p.y - a.y;
+          p.x = a.x + x * cs - y * sn;
+          p.y = a.y + x * sn + y * cs;
+        }
+      });
+    }
+    const P = comp.map(i => doc.atoms[i]), idx = new Map(comp.map((id, i) => [id, i]));
+    const cons = [], straight = [], linked = new Set(), key = (i, j) => i < j ? i * 1e4 + j : j * 1e4 + i;
     const link = (i, j, r, k) => {
       if (linked.has(key(i, j))) return;
       linked.add(key(i, j));
@@ -346,12 +426,21 @@ export function cleanUp(doc, ids) {
     for (const id of comp) {
       const a = doc.atoms[id], nb = [...adj[id]].sort((p, q) => ang(a, p.o) - ang(a, q.o)), k = nb.length;
       if (k < 2) continue;
+      const four = k === 4 ? fourBondAngles(a, nb, adj) : null;
+      if (four) { // every pair, so the shape is fixed: main chain at 120°, the smaller branches 60° apart
+        for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+          const t = Math.abs(Math.atan2(Math.sin(four[i] - four[j]), Math.cos(four[i] - four[j])));
+          link(idx.get(nb[i].o.id), idx.get(nb[j].o.id), 2 * L * Math.sin(t / 2), 0.25);
+        }
+        continue;
+      }
       const pairs = k === 2 ? [[0, 1]] : nb.map((_, i) => [i, (i + 1) % k]);
       const ring = pairs.map(([i, j]) => {
         const p = shortestPath(adj, nb[i].o.id, nb[j].o.id, null, id);
         return p && p.length < 8 ? 180 - 360 / (p.length + 1) : 0;
       });
       const linear = k === 2 && (nb.some(n => n.b.order === 3) || nb.every(n => n.b.order === 2));
+      if (linear && !ring[0]) straight.push([idx.get(id), idx.get(nb[0].o.id), idx.get(nb[1].o.id)]); // triple bonds and C=C=C
       const fixed = ring.reduce((s, r) => s + r, 0), open = ring.filter(r => !r).length;
       pairs.forEach(([i, j], q) => {
         const t = ring[q] || (k === 2 ? (linear ? 180 : 120) : Math.min(170, Math.max(40, (360 - fixed) / open)));
@@ -375,6 +464,16 @@ export function cleanUp(doc, ids) {
         P[i].y += dy * f;
         P[j].x -= dx * f;
         P[j].y -= dy * f;
+      }
+      // a distance alone hardly pulls near 180°, so put linear atoms on the line through their neighbours
+      for (const [i, p, q] of straight) {
+        const mx = (P[p].x + P[q].x) / 2 - P[i].x, my = (P[p].y + P[q].y) / 2 - P[i].y;
+        P[i].x += mx * 0.5;
+        P[i].y += my * 0.5;
+        P[p].x -= mx * 0.25;
+        P[p].y -= my * 0.25;
+        P[q].x -= mx * 0.25;
+        P[q].y -= my * 0.25;
       }
     }
     let re = 0, im = 0; // turn so most bonds sit on 30° directions

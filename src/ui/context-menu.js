@@ -214,6 +214,7 @@ function selectionItems(app, at) {
     molecule && null,
     molecule && { label: 'Select the molecule', run: () => { editor.setTool({ t: 'select' }); editor.selectMolecule(molecule.id); } },
     atoms.length > 1 && command(app, 'structure.clean'),
+    atoms.length === 2 && command(app, 'structure.join'),
     atoms.length > 1 && command(app, 'abbreviation.contract', 'Shorten to a label'),
   ];
 }

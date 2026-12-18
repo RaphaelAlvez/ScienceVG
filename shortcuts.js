@@ -43,7 +43,8 @@ export default {
     'Shift+ArrowUp': 'edit.nudge 0 -10',
     'Shift+ArrowDown': 'edit.nudge 0 10',
 
-    'Ctrl+Shift+K': 'structure.clean',
+    'Ctrl+K': 'structure.clean',
+    'Ctrl+J': 'structure.join',
     'Ctrl+Plus': 'view.zoomIn',
     'Ctrl+=': 'view.zoomIn',
     'Ctrl+-': 'view.zoomOut',

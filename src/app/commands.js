@@ -2,7 +2,7 @@
 //   run(app, value, extra): `value` is the text after the id, as in 'atom.label OMe'; `extra` is passed by buttons.
 //   enabled(app), active(app): optional, for greying out or pressing in a button.
 //   Returning false means "nothing to do here", which lets the browser handle the key.
-import { PRESETS, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP } from '../core/model.js';
+import { PRESETS, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP, findBond } from '../core/model.js';
 import * as edit from '../core/edit.js';
 import { splitArrow, ellipseToArrows } from '../core/arrow.js';
 import { bounds } from '../core/render.js';
@@ -156,6 +156,16 @@ export const commands = [
       if (!hasBonds(app)) return app.ui.toast('Draw a structure first.');
       const { editor } = app;
       editor.change(doc => edit.cleanUp(doc, editor.sel.size ? editor.full() : null));
+    },
+  },
+  {
+    id: 'structure.join', name: 'Join atoms', icon: 'bond-plain-1',
+    run({ editor, ui }) { // two selected atoms become one: joins two fragments or closes a ring
+      const atoms = editor.selected('atoms');
+      if (atoms.length !== 2) return ui.toast('Select exactly two atoms to join them into one.');
+      if (findBond(editor.doc, atoms[0].id, atoms[1].id)) return ui.toast('These atoms are bonded to each other. Pick two atoms that are not.');
+      editor.change(doc => edit.joinAtoms(doc, atoms[0].id, atoms[1].id));
+      editor.select([...editor.sel].filter(id => editor.doc.atoms[id]));
     },
   },
   {
