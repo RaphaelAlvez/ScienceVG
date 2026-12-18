@@ -1,6 +1,7 @@
-// A brush for atom colours, highlights and ring fills.
+// A brush for atom colours, highlights, and fills of rings and shapes.
 import { fillRing, ringFill } from '../src/core/model.js';
 import { ringAt } from '../src/app/hit-testing.js';
+import { canFill } from '../src/app/commands.js';
 
 /** Colour one thing. With `toggle`, painting it the same colour again clears it. */
 function paint(g, hit, toggle) {
@@ -12,20 +13,25 @@ function paint(g, hit, toggle) {
     return;
   }
   const thing = doc.atoms[hit.id] || doc.bonds[hit.id] || doc.objects[hit.id];
+  if (kind === 'ring') { if (thing && canFill(thing)) thing.fill = toggle && thing.fill === color ? null : color; return; }
   const field = kind === 'color' ? 'color' : 'hl';
   if (thing) thing[field] = toggle && thing[field] === color ? null : color;
 }
 
 export default {
   id: 'paint',
-  hint: ({ kind }) => kind === 'ring' ? 'Click inside a ring to fill it · Click again to remove' : 'Click or drag over anything to colour it · Click again to remove',
+  hint: ({ kind }) => kind === 'ring' ? 'Click inside a ring or a shape to fill it · Click again to remove' : 'Click or drag over anything to colour it · Click again to remove',
   buttons: [
     { id: 'paint.highlight', name: 'Highlight', icon: 'highlight', options: { kind: 'highlight' } },
-    { id: 'paint.ring', name: 'Fill rings', icon: 'fill', options: { kind: 'ring' } },
+    { id: 'paint.ring', name: 'Fill', icon: 'fill', options: { kind: 'ring' } },
   ],
   // The palette buttons paint with the last colour that was used.
   liveOptions: ({ kind }, editor) => ({ color: editor.brush[kind] }),
-  probe: (editor, p) => editor.tool.kind === 'ring' ? ringAt(editor.doc, p) : editor.hit(p),
+  probe: (editor, p) => {
+    if (editor.tool.kind !== 'ring') return editor.hit(p);
+    const hit = editor.hit(p), o = hit?.type === 'obj' && editor.doc.objects[hit.id];
+    return o && canFill(o) ? hit : ringAt(editor.doc, p);
+  },
   click(g) { paint(g, g.hit, true); },
   drag(g) {
     g.drawn = true;

@@ -1,8 +1,9 @@
 // Shared by the select and lasso tools: picking, moving, resizing and rotating.
-import { extract, insert, transform, mergeOverlaps, DEG } from '../core/edit.js';
+import { extract, insert, transform, mergeOverlaps, withGroups, DEG } from '../core/edit.js';
 import { bendTo, slideEnd, moveEnd } from '../core/arrow.js';
+import { objectBox } from '../core/render.js';
 import { middle, rotation } from './geometry.js';
-import { idsInside } from './hit-testing.js';
+import { idsInside, bracketTextAt } from './hit-testing.js';
 
 const HANDLE_REACH = 9; // pixels
 
@@ -24,7 +25,7 @@ export function pressSelection(g, { lasso = false } = {}) {
   if (hit) {
     const already = editor.picked().has(hit.id);
     if (event.shiftKey) { // Shift adds to or removes from the selection
-      if (already) editor.sel.delete(hit.id); else editor.sel.add(hit.id);
+      for (const id of withGroups(editor.doc, [hit.id])) if (already) editor.sel.delete(id); else editor.sel.add(id);
       editor.emit('select');
     } else if (!already) editor.select([hit.id]);
     g.moving = true;
@@ -44,7 +45,7 @@ export function dragSelection(g) {
   const a = g.start, b = g.now;
   if (g.lasso) g.polygon.push(b);
   else g.polygon = [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
-  g.editor.sel = new Set([...g.keep, ...idsInside(g.doc, g.polygon)]);
+  g.editor.sel = withGroups(g.doc, [...g.keep, ...idsInside(g.doc, g.polygon)]);
   g.drawn = true;
   g.editor.drawOverlay();
 }
@@ -78,10 +79,21 @@ function dragHandle(g) {
   if (only && (only.type === 'shape' || only.type === 'bracket') && !g.event.shiftKey) { // boxes may change proportions
     return g.preview(doc => Object.assign(doc.objects[only.id], { x1: fixed.x, y1: fixed.y, x2: p.x, y2: p.y }));
   }
+  if (only?.type === 'text') return resizeTextBox(g, only.id, west);
   const w = corner.x - fixed.x, h = corner.y - fixed.y;
   const scale = Math.max(0.05, ((p.x - fixed.x) * w + (p.y - fixed.y) * h) / (w * w + h * h || 1));
   g.note = Math.round(scale * 100) + '%';
   g.preview(doc => transform(doc, g.ids, q => ({ x: fixed.x + (q.x - fixed.x) * scale, y: fixed.y + (q.y - fixed.y) * scale }), { scale }));
+}
+
+/** Make a caption wider or narrower. The text is wrapped to fit; the size of the letters stays the same. */
+function resizeTextBox(g, id, west) {
+  const [x0, , x1] = objectBox(JSON.parse(g.base).objects[id]), dx = g.now.x - g.start.x;
+  g.preview(doc => {
+    const o = doc.objects[id], width = o.width = Math.max(o.size, x1 - x0 + (west ? -dx : dx)), left = west ? x1 - width : x0;
+    o.x = left + { left: 0, center: width / 2, right: width }[o.align];
+    g.note = (width / 72 * 2.54).toFixed(1) + ' cm';
+  });
 }
 
 /** Drag an end of an arrow along its line or circle, or its middle to bend it. Alt moves freely. */
@@ -101,9 +113,14 @@ export function releaseSelection(g) {
   if (g.moving && g.moved && !g.copy) mergeOverlaps(g.doc, new Set([...g.ids].filter(id => g.doc.atoms[id])));
 }
 
-/** Double-click: edit a caption, or select the whole molecule. */
+/** Double-click: edit a caption, write above an arrow, or select the whole molecule. */
 export function selectMoleculeAt(editor, hit, event) {
   if (!hit) return;
-  if (hit.type === 'obj') { if (editor.doc.objects[hit.id].type === 'text') editor.editText(hit.id); }
+  if (hit.type === 'obj') {
+    const { type } = editor.doc.objects[hit.id];
+    if (type === 'text') editor.editText(hit.id);
+    if (type === 'arrow') editor.editArrowText(hit.id, 1);
+    if (type === 'bracket') { const o = editor.doc.objects[hit.id], p = editor.point(event); editor.editBracketText(hit.id, bracketTextAt(editor.doc, o, p, 4 / editor.k) || (p.y < (o.y1 + o.y2) / 2 ? 'sup' : 'sub')); }
+  }
   else editor.selectMolecule(hit.id, event.shiftKey);
 }

@@ -13,7 +13,8 @@ src/core/          chemistry and drawing, without any user interface
   model.js           the document: atoms, bonds, objects, rings
   arrow.js           arrows and lines: their settings and the circle they follow
   edit.js            operations such as growing a bond, adding a ring or cleaning up
-  chem.js            elements, labels, formulas and masses
+  chem.js            elements, labels, formulas, masses and element colours
+  caption.js         the text of captions, with marks for bold, subscript and so on
   smiles.js          reading and writing SMILES
   abbreviations.js   expanding and shortening labels
   render.js          document to SVG markup
@@ -22,7 +23,10 @@ src/app/           what the program does
   registry.js        the list of all tools, commands, formats and shortcuts
   commands.js        everything a button or shortcut can do
   editor.js          the canvas: selection, zoom, undo, mouse input
-  files.js           opening, saving, clipboard, crash recovery
+  text-box.js        typing atom labels and captions on the canvas
+  caption-style.js   the text buttons: font, bold, subscript, alignment
+  files.js           opening, saving, clipboard, crash recovery, and the drawings open in tabs
+  elements.js        which elements have buttons, and their colours
   plugins.js         installing and loading plugins
 src/ui/            the window: ribbon, palette, panes, dialogs
   context-menu.js    what the right-click menus contain

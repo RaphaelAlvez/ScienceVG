@@ -1,5 +1,6 @@
 // Example plugin: a command with a shortcut.
-// Writes a small number beside every atom, or beside the selected ones.
+// Writes a small number beside every atom, or beside the selected ones. The numbers belong to their atoms, so they move
+// with the structure, and can still be dragged somewhere else on their own.
 export default {
   id: 'number-atoms',
   name: 'Number atoms',
@@ -35,6 +36,8 @@ export default {
 
         // editor.change() makes the whole edit one undo step.
         editor.change(doc => {
+          const numbered = new Set(atoms.map(a => a.id)); // numbering again replaces the old numbers
+          for (const o of Object.values(doc.objects)) if (numbered.has(o.on) && /^\d+'*$/.test(o.text)) delete doc.objects[o.id];
           const neighbours = adjacency(doc), size = doc.style.fontSize * 0.65;
           atoms.forEach((atom, i) => {
             const labelled = labelVisible(doc, atom, neighbours[atom.id]);
@@ -42,7 +45,7 @@ export default {
             const distance = doc.style.bondLength * (labelled ? 0.75 : 0.5);
             addObject(doc, {
               type: 'text', text: String(i + 1), font: doc.style.font, size,
-              align: 'center', bold: false, italic: false, chem: false, color: '#0b6b70',
+              align: 'center', bold: false, italic: false, chem: false, color: '#0b6b70', on: atom.id,
               x: atom.x + Math.cos(angle) * distance,
               y: atom.y + Math.sin(angle) * distance - size * 0.6,
             });

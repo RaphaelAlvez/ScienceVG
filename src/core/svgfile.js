@@ -3,19 +3,19 @@
 // Word and PowerPoint rewrite the SVG when a document is saved. They throw away <metadata>, attributes they do not know
 // and <desc>, but keep every id. So files and copies also carry the drawing, compressed, as the id of an invisible element.
 import { renderDoc, bounds, esc } from './render.js';
-import { normalize } from './model.js';
+import { normalize, pageTop } from './model.js';
 import { addImage, imageData, fromBase64, toBase64 } from './images.js';
 
 const NS = 'urn:sciencevg:document:1';
 const CARRIER = 'scvg1-'; // the start of the id that holds the compressed drawing
 const OLD_NS = 'urn:valence:document:1'; // files saved before the project was renamed
 
-/** The drawing as an SVG file. It is cropped to its contents unless `page` is set. */
+/** The drawing as an SVG file. It is cropped to its contents, unless `page` gives a page: true for the first, or a number from 0. */
 export function toSVG(doc, { page = false, pad = 4, title = 'Drawing', background = null, carried = null } = {}) {
-  const b = page ? null : bounds(doc);
+  const b = page === false ? bounds(doc) : null;
   const [x, y, w, h] = b
     ? [b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2].map(v => +v.toFixed(2))
-    : [0, 0, doc.page.w, doc.page.h];
+    : [0, pageTop(doc, page === true ? 0 : page), doc.page.w, doc.page.h];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}pt" height="${h}pt" viewBox="${x} ${y} ${w} ${h}">
 <title>${esc(title)}</title>

@@ -1,7 +1,7 @@
 // ScienceVG document -> CDXML, ChemDraw's text format.
 import { ELEMENTS, parseLabel, orientUnits } from '../../src/core/chem.js';
 import { adjacency, hCount, components, FONTS } from '../../src/core/model.js';
-import { layoutLabel, layoutText, textRuns, textWidth, markSpots, atomColor, chargeOf, esc } from '../../src/core/render.js';
+import { layoutLabel, layoutText, textWidth, markSpots, atomColor, chargeOf, esc } from '../../src/core/render.js';
 import { imageData, fromBase64 } from '../../src/core/images.js';
 import { pathPoints } from '../../src/core/path.js';
 import { arrowCurve } from '../../src/core/arrow.js';
@@ -30,7 +30,7 @@ export function toCDXML(doc, title = 'Drawing') {
   // Position of a colour in the colour table, which starts at 2. Black is the default and left out.
   const col = c => {
     if (!c) return undefined;
-    c = c.toLowerCase();
+    c = c.toLowerCase().slice(0, 7); // ChemDraw has no transparency
     if (c === '#000000') return undefined;
     let i = colors.indexOf(c);
     if (i < 0) i = colors.push(c) - 1;
@@ -111,12 +111,11 @@ export function toCDXML(doc, title = 'Drawing') {
     }, t) + extra;
   }
   /** A caption. */
-  function text(t, x, y, align, size, font, c, face = 0, chem = false) {
-    const body = t.split('\n').map(l => textRuns(l, chem)).flatMap((r, i) => [...(i ? [{ t: '\n' }] : []), ...r])
-      .map(r => run(r.t, face | (r.k === 'sub' ? 32 : r.k === 'sup' ? 64 : 0), size, font, c))
-      .join('');
+  function text(t, x, y, align, size, font, c, look = {}) {
+    const m = layoutText({ text: t, size, font, ...look }); // lines that were wrapped become separate lines
+    const face = r => (look.bold || r.b ? 1 : 0) | (look.italic || r.i ? 2 : 0) | (look.underline || r.u ? 4 : 0) | (r.k === 'sub' ? 32 : r.k === 'sup' ? 64 : 0);
+    const body = m.lines.flatMap(({ runs }, i) => [...(i ? [{ t: '\n' }] : []), ...runs]).map(r => run(r.t, face(r), size, font, c)).join('');
     const just = { center: 'Center', right: 'Right' }[align],
-      m = layoutText({ text: t, size, font, chem, bold: face & 1, italic: face & 2 }),
       x0 = x - (align === 'center' ? m.w / 2 : align === 'right' ? m.w : 0);
     return tag('t', {
       id: fresh(),
@@ -153,7 +152,7 @@ export function toCDXML(doc, title = 'Drawing') {
   /** A caption, arrow, shape, picture or bracket. */
   function object(o) {
     const a = { x: o.x1, y: o.y1 }, b = { x: o.x2, y: o.y2 }, c = o.color;
-    if (o.type === 'text') return text(o.text, o.x, o.y + o.size * 0.92, o.align, o.size, o.font, c, (o.bold ? 1 : 0) | (o.italic ? 2 : 0), o.chem);
+    if (o.type === 'text') return text(o.text, o.x, o.y + o.size * 0.92, o.align, o.size, o.font, c, o);
     if (o.type === 'bracket') {
       const x1 = Math.min(o.x1, o.x2),
         x2 = Math.max(o.x1, o.x2),

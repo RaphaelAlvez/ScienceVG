@@ -8,7 +8,7 @@ const SECTIONS = {
   onCanvas: 'Tools, on empty space',
   always: 'Anywhere',
 };
-const MOUSE = [['Paste', 'Ctrl+V'], ['Zoom', 'Ctrl+wheel'], ['Move the page', 'Middle drag'], ['Copy by dragging', 'Ctrl+drag'], ['Options of anything', 'Right-click'], ['More tools in a group', 'Right-click']]; // not in the key table
+const MOUSE = [['Paste', 'Ctrl+V'], ['Zoom', 'Ctrl+wheel'], ['Move the page', 'Middle drag'], ['Copy by dragging', 'Ctrl+drag'], ['Options of anything', 'Right-click'], ['Write above an arrow', 'Double-click it'], ['Text beside brackets', 'Double-click them'], ['More tools in a group', 'Right-click']]; // not in the key table
 
 export function showShortcuts({ registry }) {
   const section = ([where, title]) => {

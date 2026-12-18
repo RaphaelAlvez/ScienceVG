@@ -3,14 +3,22 @@
 import { storage } from './storage.js';
 
 const KEY = 'sciencevg.plugins'; // installed plugins: [{ id, file, code, on }]
+const OFF = 'sciencevg.plugins.off'; // ids of plugins that come with ScienceVG and were switched off
 
 export class Plugins extends EventTarget {
   list = []; // { id, name, version, author, description, builtin, on, error }
 
+  builtin = new Map(); // id -> module, so a plugin that comes with the program can be switched on again
+
   constructor(app) { super(); this.app = app; }
 
   async start(builtin) {
-    for (const plugin of builtin) this.activate(plugin, { builtin: true });
+    const off = new Set(storage.getJSON(OFF) || []);
+    for (const plugin of builtin) {
+      this.builtin.set(plugin.id, plugin);
+      if (off.has(plugin.id)) this.list.push({ ...describe(plugin), builtin: true, on: false, error: null });
+      else this.activate(plugin, { builtin: true });
+    }
     // Opening the page with #no-plugins skips installed ones, in case one of them breaks the program.
     if (location.hash === '#no-plugins') return;
     for (const saved of storage.getJSON(KEY) || []) {
@@ -55,7 +63,18 @@ export class Plugins extends EventTarget {
     } catch (e) { ui.toast(`${file.name} could not be installed. ${e.message}`); return false; }
   }
   saved() { return storage.getJSON(KEY) || []; }
+  /** Switch a plugin on or off. It stays that way the next time the program starts. */
   async setOn(id, on) {
+    if (this.builtin.has(id)) {
+      const off = new Set(storage.getJSON(OFF) || []);
+      if (on) off.delete(id); else off.add(id);
+      storage.setJSON(OFF, [...off]);
+      this.app.registry.remove(id);
+      if (on) this.activate(this.builtin.get(id), { builtin: true });
+      else Object.assign(this.list.find(p => p.id === id), { on, error: null });
+      this.app.editor.setTool({ t: 'select' });
+      return this.changed();
+    }
     const saved = this.saved(), item = saved.find(p => p.id === id);
     if (!item) return;
     item.on = on;

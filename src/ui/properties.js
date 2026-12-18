@@ -6,9 +6,9 @@ import { arrowKind, setArrowKind, ARROW_KINDS, reverseArrow } from '../core/arro
 import { setCharge } from '../core/edit.js';
 import { getAbbreviation } from '../core/abbreviations.js';
 import { $, h, field, selectField, numberField } from './dom.js';
-import { colorMenu, SOFT } from './menus.js';
+import { colorMenu, inkActions, highlightActions, SOFT } from './menus.js';
 import { arrowFields } from './arrow-fields.js';
-import { setCaptionStyle } from './ribbon.js';
+import { setCaptionStyle } from '../app/caption-style.js';
 
 const BOND_KINDS = [
   ['1 plain', 'Single'], ['2 plain', 'Double'], ['3 plain', 'Triple'], ['1 wedge', 'Wedge'], ['1 hash', 'Hashed wedge'], ['1 hollow', 'Hollow wedge'],
@@ -42,7 +42,7 @@ function colorField(value, choose, options = {}) {
   });
   return el;
 }
-const inkField = (app, value) => field('Colour', colorField(value, c => app.run('style.color', c)));
+const inkField = (app, value) => field('Colour', colorField(value, c => app.run('style.color', c), { actions: app.editor.selected('atoms').length ? inkActions(app) : [] }));
 
 /* =================== one atom =================== */
 function atomFields(app, atom) {
@@ -104,15 +104,18 @@ function objectFields(app, o) {
     out.push(
       field('Size', numberField(+o.size.toFixed(1), v => setCaptionStyle(app, { size: v }), { min: 1, max: 400, step: 0.5 })),
       field('Formula', checkbox(o.chem, v => setCaptionStyle(app, { chem: v }))),
-      h('button', { className: 'btn', textContent: 'Edit text', onclick: () => editor.editText(o.id) }),
-      h('p', { className: 'note-text', textContent: 'Type _{2} for a subscript or ^{2} for a superscript.' }));
+      h('div', { className: 'row' }, h('button', { className: 'btn', textContent: 'Edit text', onclick: () => editor.editText(o.id) }),
+        o.width ? h('button', { className: 'btn', textContent: 'Fit box to text', onclick: () => app.run('text.fit') }) : null),
+      h('p', { className: 'note-text', textContent: 'Drag a handle to change the width of the box. While typing, select letters to format only those.' }));
+    if (o.on) out.push(h('p', { className: 'note-text', textContent: `Attached to ${editor.doc.atoms[o.on] ? 'an atom' : 'an arrow'}, and moves with it.` }));
   }
   if (o.type === 'arrow') {
     const change = edit => editor.change(doc => edit(doc.objects[o.id])), now = arrowKind(o);
     const names = Object.keys(ARROW_KINDS).map(k => [k, registry.buttons.get('arrow.' + k).name]);
     out.push(field('Type', selectField(now === 'custom' ? [['custom', 'Custom'], ...names] : names, now, kind => kind !== 'custom' && change(arrow => setArrowKind(arrow, kind)))), ...arrowFields(o, set), h('div', { className: 'row' },
       h('button', { className: 'btn', textContent: 'Swap direction', onclick: () => change(reverseArrow) }),
-      o.bend ? h('button', { className: 'btn', textContent: 'Straighten', onclick: () => set('bend', 0) }) : null));
+      o.bend ? h('button', { className: 'btn', textContent: 'Straighten', onclick: () => set('bend', 0) }) : null),
+      h('div', { className: 'row' }, ...['above', 'below'].map(side => h('button', { className: 'btn', textContent: `Text ${side}`, onclick: () => app.run(`arrow.text ${side}`) }))));
   }
   if (o.type === 'shape' && !isPicture) {
     if (!isPath) out.push(field('Type', selectField([['ellipse', 'Ellipse or circle'], ['rect', 'Rectangle'], ['round', 'Rounded rectangle']], o.kind, v => set('kind', v))));
@@ -121,7 +124,8 @@ function objectFields(app, o) {
   }
   if (o.type === 'bracket') {
     const script = (label, key) => field(label, h('input', { type: 'text', value: o[key], onchange: e => set(key, e.target.value.slice(0, 40)) }));
-    out.push(field('Type', selectField(kinds('bracket'), o.kind, v => set('kind', v))), script('Subscript', 'sub'), script('Superscript', 'sup'));
+    out.push(field('Type', selectField(kinds('bracket'), o.kind, v => set('kind', v))), field('Sides', selectField([['both', 'Both'], ['left', 'Left only'], ['right', 'Right only']], o.sides, v => set('sides', v))), script('Subscript', 'sub'), script('Superscript', 'sup'),
+      h('p', { className: 'note-text', textContent: 'Or click beside the brackets with the text tool, or double-click them.' }));
   }
   if (o.type !== 'text' && !isPicture) out.push(field('Line width', numberField(+o.w.toFixed(2), v => set('w', v), { min: 0.1, max: 40, step: 0.1 })));
   if (!isPicture) out.push(inkField(app, o.color));
@@ -147,9 +151,9 @@ function highlightFields(app) {
   const { editor } = app, { doc } = editor;
   const items = [...editor.picked()].map(id => doc.atoms[id] || doc.bonds[id] || doc.objects[id]).filter(Boolean);
   if (!items.length) return [];
-  const out = [field('Highlight', colorField(shared(items, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT }))];
+  const out = [field('Highlight', colorField(shared(items, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT, actions: highlightActions(app) }))];
   const rings = ringsWithin(doc, editor.full());
-  if (rings.length) out.push(field('Ring fill', colorField(shared(rings, r => ringFill(doc, r)?.color ?? null), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT })));
+  if (rings.length) out.push(field('Fill', colorField(shared(rings, r => ringFill(doc, r)?.color ?? null), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT })));
   return out;
 }
 

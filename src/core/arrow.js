@@ -162,3 +162,37 @@ export function setArrowKind(o, kind) {
   if (curve && !o.bend) o.bend = curve * Math.hypot(o.x2 - o.x1, o.y2 - o.y1);
   else if (!curve && same) o.bend = 0;
 }
+
+/* =================== cutting =================== */
+/** An arc of length s on a circle of radius r bulges out this far. */
+const sagitta = (s, r) => r * (1 - Math.cos(s / (2 * r)));
+
+/**
+ * Cut an arrow in two at its middle, with a gap between the pieces so each end can still be grabbed.
+ * The first piece keeps the tail, the second the head. Returns two arrows without ids.
+ */
+export function splitArrow(o, gap = 6) {
+  const c = arrowCurve(o), cut = Math.min(gap, c.length * 0.3) / 2, half = c.length / 2;
+  const a = c.at(0), b = c.at(half - cut), d = c.at(half + cut), e = c.at(c.length);
+  const bend = c.sweep ? c.sign * sagitta(half - cut, c.radius) : 0, { id, ...rest } = o;
+  return [
+    { ...rest, x1: a.x, y1: a.y, x2: b.x, y2: b.y, bend, head: 'none' },
+    { ...rest, x1: d.x, y1: d.y, x2: e.x, y2: e.y, bend, tail: 'none' },
+  ];
+}
+
+/**
+ * Two curved arrows that follow an ellipse or circle (a shape's box x1..x2, y1..y2): one over the top from left to right,
+ * one along the bottom back again, as in a catalytic cycle. They leave a small gap at both ends.
+ */
+export function ellipseToArrows(o, gap = 6) {
+  const cx = (o.x1 + o.x2) / 2, cy = (o.y1 + o.y2) / 2, rx = Math.abs(o.x2 - o.x1) / 2, ry = Math.abs(o.y2 - o.y1) / 2;
+  const d = Math.min(0.3, gap / 2 / Math.max(1, (rx + ry) / 2)), at = t => ({ x: cx + rx * Math.cos(t), y: cy + ry * Math.sin(t) });
+  const arc = (from, to) => {
+    const a = at(from), b = at(to), m = at((from + to) / 2), l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const n = { x: -(b.y - a.y) / l, y: (b.x - a.x) / l }; // to the right of the direction of travel
+    const bend = (m.x - (a.x + b.x) / 2) * n.x + (m.y - (a.y + b.y) / 2) * n.y;
+    return { type: 'arrow', ...PLAIN_ARROW, x1: a.x, y1: a.y, x2: b.x, y2: b.y, bend, w: o.w, color: o.color, dash: !!o.dash };
+  };
+  return [arc(Math.PI + d, 2 * Math.PI - d), arc(d, Math.PI - d)];
+}

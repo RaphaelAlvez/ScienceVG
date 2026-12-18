@@ -1,5 +1,5 @@
 // One press of the mouse on the canvas, from button down to button up. Every tool handler receives this object.
-import { DEG } from '../core/edit.js';
+import { DEG, followHosts } from '../core/edit.js';
 
 export class Gesture {
   moved = false;  // has the pointer really moved, or is this still a click?
@@ -29,6 +29,7 @@ export class Gesture {
     this.drawn = true;
     this.editor.doc = JSON.parse(this.base);
     change(this.editor.doc);
+    if (Object.values(this.editor.doc.objects).some(o => o.on)) followHosts(JSON.parse(this.base), this.editor.doc);
     this.editor.render();
   }
   /** Round an angle to 15° steps. Holding Alt leaves it free. */

@@ -6,14 +6,16 @@
 //   { element }                                     anything else, such as a colour table
 //   null                                            a line between groups
 // Items that are `false` are left out, which keeps conditions short: isCarbon && { label: ... }
+import { copyAsItems } from './copy-as.js';
+import { captionStyle, setCaptionStyle } from '../app/caption-style.js';
+import { elementChips } from '../app/elements.js';
 import { BOND_TYPES, FONTS, adjacency, setAtomText, setBond, ringsWithin, ringFill } from '../core/model.js';
 import { SHAFTS, HEADS, ARROW_KINDS, arrowKind, setArrowKind, reverseArrow } from '../core/arrow.js';
-import { setCharge, unitsOf } from '../core/edit.js';
+import { setCharge, unitsOf, sideOf } from '../core/edit.js';
 import { chargeOf, labelVisible } from '../core/render.js';
 import { hitTest, ringAt } from '../app/hit-testing.js';
 import { $, h, field, numberField } from './dom.js';
-import { itemMenu, chooseItem, menuIsOpen, periodicMenu, colorPanel, SOFT } from './menus.js';
-import { setCaptionStyle } from './ribbon.js';
+import { itemMenu, chooseItem, menuIsOpen, periodicMenu, colorPanel, inkActions, highlightActions, SOFT } from './menus.js';
 import { HEAD_NAMES, SHAFT_NAMES } from './arrow-fields.js';
 
 /* =================== helpers =================== */
@@ -46,10 +48,9 @@ function numberItem(label, value, limits, set) {
   const input = numberField(value ?? '', v => chooseItem(() => set(v)), limits);
   return { element: h('div', { className: 'menu-field' }, field(label, input)) };
 }
-const colorItem = (label, icon, value, choose, options) => ({ label, icon, swatch: value, items: () => [{ element: colorPanel(c => chooseItem(() => choose(c)), options) }] });
+const colorItem = (label, icon, value, choose, options) => ({ label, icon, swatch: value, items: () => [{ element: colorPanel(c => chooseItem(() => choose(c)), { ...options, value, actions: options?.actions?.map(a => ({ ...a, run: () => chooseItem(a.run) })) }) }] });
 
 /* =================== atoms =================== */
-const ELEMENTS = ['C', 'N', 'O', 'S', 'P', 'H', 'F', 'Cl', 'Br', 'I', 'B', 'Si'];
 /** Isotopes that chemists often draw. Others can be typed. */
 const ISOTOPES = { H: [2, 3], B: [10, 11], C: [11, 13, 14], N: [13, 15], O: [15, 17, 18], F: [18, 19], Si: [29], P: [31, 32, 33], S: [33, 34, 35], Cl: [35, 36, 37], Br: [76, 77, 79, 81], I: [123, 124, 125, 131] };
 const signed = q => q > 0 ? `+${q}` : q < 0 ? `−${-q}` : 'None';
@@ -61,7 +62,7 @@ function atomItems(app, atoms, at) {
   return [
     {
       label: 'Element', items: [
-        ...ELEMENTS.map(el => ({ label: el, checked: shared(atoms, label) === el, keys: app.registry.keysFor(`atom.label ${el}`), run: () => change((a, doc) => setAtomText(doc, a.id, el)) })),
+        ...elementChips().map(el => ({ label: el, checked: shared(atoms, label) === el, keys: app.registry.keysFor(`atom.label ${el}`), run: () => change((a, doc) => setAtomText(doc, a.id, el)) })),
         null,
         { label: 'All elements…', run: () => periodicMenu(at, el => editor.change(doc => ids.forEach(id => setAtomText(doc, id, el)))) },
       ],
@@ -88,6 +89,8 @@ function atomItems(app, atoms, at) {
     },
     plain.length > 0 && { label: 'Hydrogens', items: choices([[null, 'Automatic'], ...[0, 1, 2, 3, 4].map(n => [n, String(n)])], a => a.h, (a, v) => { if (!a.label) a.h = v; }) },
     element === 'C' && atoms.some(a => a.show || !labelVisible(editor.doc, a, adj[a.id])) && toggle('Show the C', 'show'),
+    null,
+    plain.length > 0 && toggle('Attachment point (wavy line)', 'attach'),
   ];
 }
 
@@ -114,7 +117,12 @@ function arrowItems(app, arrows) {
   const { change, choices, toggle } = forEachOf(app, 'objects', arrows), kind = shared(arrows, arrowKind);
   const heads = key => choices(HEADS.map(v => [v, HEAD_NAMES[v]]), o => o[key], (o, v) => { o[key] = v; });
   const bent = arrows.some(o => o.bend), chord = o => Math.hypot(o.x2 - o.x1, o.y2 - o.y1);
+  const texts = Object.values(app.editor.doc.objects).filter(o => o.on === arrows[0].id), has = side => texts.some(o => sideOf(arrows[0], o) === side);
   return [
+    arrows.length === 1 && { label: has(1) ? 'Edit the text above…' : 'Add text above…', icon: 'text', run: () => app.run('arrow.text above') },
+    arrows.length === 1 && { label: has(-1) ? 'Edit the text below…' : 'Add text below…', icon: 'text', run: () => app.run('arrow.text below') },
+    command(app, 'arrow.break'),
+    null,
     {
       label: 'Arrow type', items: Object.keys(ARROW_KINDS).map(k => {
         const { name, icon } = app.registry.buttons.get('arrow.' + k);
@@ -135,12 +143,14 @@ function shapeItems(app, shapes) {
     drawn.every(o => o.kind !== 'path') && { label: 'Shape', items: choices([['ellipse', 'Ellipse or circle'], ['rect', 'Rectangle'], ['round', 'Rounded rectangle']], o => o.kind, (o, v) => { if (o.kind !== 'image') o.kind = v; }) },
     colorItem('Fill', 'fill', shared(drawn, o => o.fill), c => change(o => { if (o.kind !== 'image') o.fill = c; }), { none: 'No fill' }),
     toggle('Dashed', 'dash'),
+    drawn.every(o => o.kind === 'ellipse') && { label: 'Break into two arrows', icon: 'cut', run: () => app.run('arrow.break') },
   ];
 }
 function bracketItems(app, brackets) {
   const { change, choices } = forEachOf(app, 'objects', brackets);
   return [
     { label: 'Bracket type', items: choices([['square', '[  ]   Square'], ['round', '(  )   Round'], ['curly', '{  }   Curly']], o => o.kind, (o, v) => { o.kind = v; }) },
+    { label: 'Sides', items: choices([['both', 'Both'], ['left', 'Left only'], ['right', 'Right only']], o => o.sides, (o, v) => { o.sides = v; }) },
     {
       label: 'Subscript and superscript…', async run() {
         const { doc } = app.editor, [first] = brackets;
@@ -153,14 +163,16 @@ function bracketItems(app, brackets) {
 const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24, 36];
 function textItems(app, captions) {
   const set = style => setCaptionStyle(app, style), value = key => shared(captions, o => o[key]);
-  const toggle = (label, key) => { const on = captions.every(o => o[key]); return { label, icon: key, checked: on, run: () => set({ [key]: !on }) }; };
+  const toggle = key => { const c = app.registry.action('text.' + key); return { label: c.name, icon: c.icon, checked: !!captionStyle(app.editor)[key === 'formula' ? 'chem' : key], run: () => app.run(c.id) }; };
   const pick = (key, options) => options.map(([v, label]) => ({ label, checked: value(key) === v, run: () => set({ [key]: v }) }));
   return [
     captions.length === 1 && { label: 'Edit text…', icon: 'text', run: () => app.editor.editText(captions[0].id) },
-    toggle('Bold', 'bold'), toggle('Italic', 'italic'), toggle('Chemical formula', 'chem'),
+    { label: 'Format', items: ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula'].map(toggle) },
     { label: 'Font', items: pick('font', FONTS.map(f => [f, f])) },
     { label: 'Size', items: [...pick('size', SIZES.map(n => [n, String(n)])), null, numberItem('Other', undefined, { min: 1, max: 400, step: 0.5 }, v => set({ size: v }))] },
     { label: 'Text alignment', items: pick('align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]) },
+    captions.some(o => o.width) && command(app, 'text.fit'),
+    captions.some(o => o.on) ? { label: 'Detach', run: () => app.run('text.detach') } : Object.keys(app.editor.doc.atoms).length > 0 && { label: 'Attach to the nearest atom', run: () => app.run('text.attach') },
   ];
 }
 function lineWidthItem(app, objects) {
@@ -188,14 +200,15 @@ function selectionItems(app, at) {
   return [
     ...own,
     null,
-    colorItem('Colour', 'color', shared(all, x => x.color) || '#000000', c => app.run('style.color', c)),
-    colorItem('Highlight', 'highlight', shared(all, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT }),
-    rings.length > 0 && colorItem('Ring fill', 'fill', shared(rings, r => ringFill(doc, r)?.color), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT }),
+    colorItem('Colour', 'color', shared(all, x => x.color) || '#000000', c => app.run('style.color', c), { actions: atoms.length ? inkActions(app) : [] }),
+    colorItem('Highlight', 'highlight', shared(all, x => x.hl), c => app.run('style.highlight', c), { none: 'No highlight', colors: SOFT, actions: highlightActions(app) }),
+    rings.length > 0 && colorItem('Fill', 'fill', shared(rings, r => ringFill(doc, r)?.color), c => app.run('style.ringFill', c), { none: 'No fill', colors: SOFT }),
     lines.length > 0 && lineWidthItem(app, lines),
     null,
-    command(app, 'edit.cut'), command(app, 'edit.copy'), command(app, 'edit.duplicate'), command(app, 'edit.delete'),
+    command(app, 'edit.cut'), command(app, 'edit.copy'), { label: 'Copy as', icon: 'copy-as', items: () => copyAsItems(app) }, command(app, 'edit.duplicate'), command(app, 'edit.delete'),
     null,
     command(app, 'arrange.front'), command(app, 'arrange.back'),
+    all.length > 1 && command(app, 'arrange.group'), all.some(x => x.group || doc.atoms[x.a]?.group) && command(app, 'arrange.ungroup'),
     several && { label: 'Align', icon: 'align', items: ALIGNMENTS.map(a => a && { label: a[1], run: () => app.run(`arrange.align ${a[0]}`) }) },
     (several || !ofType('text').length) && { label: 'Rotate and flip', icon: 'rotr', items: ['rotateLeft', 'rotateRight', 'flipHorizontal', 'flipVertical'].map(id => command(app, 'arrange.' + id)) },
     molecule && null,
@@ -210,6 +223,7 @@ const pageItems = app => [
   command(app, 'edit.undo'), command(app, 'edit.redo'),
   null,
   { label: 'Show the whole drawing', icon: 'fitp', run: () => app.editor.fitContent() },
+  command(app, 'page.add'), app.editor.doc.page.count > 1 && command(app, 'page.delete'),
   { ...command(app, 'view.grid'), icon: null, checked: app.editor.grid },
 ];
 

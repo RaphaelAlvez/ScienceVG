@@ -27,6 +27,13 @@ export function overlayMarkup(editor) {
   }
   for (const id of editor.picked()) mark(id, 'seld');
 
+  // A line from a caption to the atom it belongs to.
+  const caption = editor.textSel(), host = caption && doc.atoms[caption.on];
+  if (host) {
+    const [x0, y0, x1, y1] = objectBox(caption, doc);
+    out.push(`<line class="box" x1="${host.x}" y1="${host.y}" x2="${(x0 + x1) / 2}" y2="${(y0 + y1) / 2}" ${thin}/>`);
+  }
+
   // Selection box with its resize and rotate handles.
   if (editor.sel.size && !gesture?.hideBox) {
     const box = !editor.lineSel() && editor.selBox(), q = 4 / k, pad = 5 / k;

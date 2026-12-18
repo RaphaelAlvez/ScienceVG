@@ -14,12 +14,22 @@ It is built to be extended. Tools, file formats, abbreviations and shortcuts eac
 - Right-click anything to change it: element, charge, isotope, bond style, arrow type, font, colour, highlight, alignment, order and more.
 - Arrows bend. Drag the middle dot to curve one, for electron pushing or a catalytic cycle, and drag an end to make it longer along the same line or circle.
 - Buttons with a small corner mark hold several tools. Right-click to pick another; the button remembers it.
-- Colours atoms, highlights atoms and bonds, and fills rings.
+- Colours atoms (also by element, from the Colour menu), highlights atoms and bonds, and fills rings and shapes. Right-click an element in the periodic table to put it on the Elements buttons or change its colour.
+- Insert > Symbol: Greek letters, chemistry symbols (°, ‡, ⇌ …) and every Unicode character, as in Word.
+- Colours can be partly transparent (the Opacity slider in the colour menus), and the menus list the colours already used in the drawing.
+- Attachment points: right-click an atom at the end of a bond and choose "Attachment point (wavy line)".
+- Groups (Ctrl+G) keep things together. Arrows break in two from their right-click menu, and a circle breaks into two curved arrows.
+- Several pages in one drawing, and several drawings open at once in tabs above the page.
+- Captions can be bold, italic, underlined, struck through, subscript or superscript, for the whole caption or a few letters. Drag the side of a caption to wrap its text; the letters keep their size.
+- Double-click an arrow to write above it. Text above and below an arrow, and atom numbers, move with their arrow or atom, and can still be dragged aside.
 - Works out formula, molecular weight, exact mass and composition, and marks atoms with too many bonds.
 - Expands labels such as Boc, Cbz or TMS into structures, and shortens structures back into labels.
-- Opens ChemDraw `.cdxml` and `.cdx` files, and exports `.cdxml`.
+- Opens ChemDraw `.cdxml` and `.cdx` files and Molfiles (`.mol`, `.sdf`), and exports `.cdxml`.
+- Pastes ChemDraw drawings copied from Word (the embedded ChemDraw object comes back editable), and structures copied as CDXML or Molfile text (in ChemDraw: Edit > Copy As). Opening a Word file also finds the ChemDraw drawings embedded in it.
+- Plugins that come with it: HRMS isotope patterns with the line for an experimental section, TLC plates, atom numbering and a measuring tool. Any plugin can be switched off under *Plugins > Manage*.
 - Goes into Word and comes back: see [Drawings in Word](#drawings-in-word).
-- Exports PNG at print resolution.
+- Exports PNG at print resolution, and PowerPoint files with a slide for each page (File > Export). Each structure, arrow and text is a picture of its own; copy one back into ScienceVG to edit it.
+- Copy as: a PNG picture (choose the resolution and background), SVG code, or ChemDraw. "Copy as > ChemDraw" puts CDXML text on the clipboard; paste it into ChemDraw to get editable structures.
 
 ## Drawings in Word
 
@@ -68,7 +78,7 @@ The editable drawing is stored as JSON inside `<metadata>`, under the namespace 
 
 ## Limits
 
-- Chemistry from other programs is read from ChemDraw files only. MOL, SDF and RXN files are not supported yet.
+- Chemistry from other programs is read from ChemDraw files and V2000 Molfiles. V3000 Molfiles and RXN files are not supported yet.
 - Orbitals, tables and spectra in ChemDraw files are left out. The program lists what it left out when you open a file.
 - An abbreviation has one attachment point, and fragments with stereochemistry cannot be shortened.
 

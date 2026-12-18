@@ -1,8 +1,10 @@
 // Document -> SVG markup. Everything is plain paths and text so any SVG editor can open it,
 // and every atom, bond and molecule is its own element with a stable id for animation.
-import { ELEMENTS, parseLabel, orientUnits, hillText } from './chem.js';
+import { parseLabel, orientUnits, hillText } from './chem.js';
 import { pathPoints, samplePath } from './path.js';
 import { arrowCurve, arrowPath, arrowPoints, arrowKind } from './arrow.js';
+import { textRuns } from './caption.js';
+export { textRuns }; // older code and plugins look for it here
 import { imageData, imageURL } from './images.js';
 import { adjacency, components, hCount, shortestPath, analyse, ringClosed } from './model.js';
 
@@ -14,18 +16,8 @@ const n2 = v => +v.toFixed(2);
 /** Make text safe to put into markup. */
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// Darkened element colours that stay legible as text on white.
-const ELEMENT_COLORS = {
-  N: '#1f4fd8', O: '#d12020', S: '#94700a', P: '#c25e00', F: '#1a8238', Cl: '#1a8238', Br: '#8f2d17', I: '#6a1b9a', B: '#b0436e',
-  Si: '#7d6a3a', Se: '#a35f00'
-};
-
-/** An atom's own colour, else its element's colour when the document asks for that. */
-export function atomColor(doc, a) {
-  if (a.color || !doc.style.colorByElement) return a.color || '#000000';
-  const el = a.label ? orientUnits(parseLabel(a.label).units)[0].text : a.el;
-  return ELEMENT_COLORS[el] || (ELEMENTS[el]?.z > 20 ? '#4b6584' : '#000000');
-}
+/** The colour an atom is drawn in. */
+export const atomColor = (doc, a) => a.color || '#000000';
 
 let ctx;
 
@@ -40,6 +32,7 @@ export function textWidth(t, size, font = 'Arial', bold, italic) {
 /* ---------- atom labels ---------- */
 /** Plain carbons inside a chain are drawn as corners, without a label. */
 export function labelVisible(doc, a, nbrs) {
+  if (a.attach) return false; // an attachment point is drawn as a wavy line instead
   return a.el !== 'C' || !!a.label || a.show || !!a.isotope || !nbrs.length || (doc.style.showTerminalC && nbrs.length === 1);
 }
 
@@ -287,6 +280,24 @@ export function markSpots(doc, a, nbrs, label) {
 }
 
 /** Lone pairs, radicals and the charge of an unlabelled carbon. */
+/** Where the wavy line of an attachment point goes: across the bond, through the atom. Null if it has no bond. */
+export function attachLine(doc, a, nbrs) {
+  if (!a.attach || !nbrs.length) return null;
+  const o = nbrs[0].o, dx = o.x - a.x, dy = o.y - a.y, l = Math.hypot(dx, dy) || 1, half = doc.style.bondLength * 0.45;
+  return { x1: a.x - dy / l * half, y1: a.y + dx / l * half, x2: a.x + dy / l * half, y2: a.y - dx / l * half, ux: dx / l, uy: dy / l };
+}
+function attachMarkup(doc, a, nbrs) {
+  const w = attachLine(doc, a, nbrs);
+  if (!w) return '';
+  const k = 6, amp = doc.style.bondLength * 0.09;
+  let d = `M${n2(w.x1)} ${n2(w.y1)}`;
+  for (let i = 0; i < k; i++) {
+    const t = (i + 0.5) / k, e = (i + 1) / k, side = i % 2 ? 1 : -1;
+    d += `Q${n2(w.x1 + (w.x2 - w.x1) * t + w.ux * amp * side * 2)} ${n2(w.y1 + (w.y2 - w.y1) * t + w.uy * amp * side * 2)} ${n2(w.x1 + (w.x2 - w.x1) * e)} ${n2(w.y1 + (w.y2 - w.y1) * e)}`;
+  }
+  return `<path class="attachment" d="${d}" fill="none" stroke="${esc(a.color || '#000000')}" stroke-width="${n2(doc.style.lineWidth)}" stroke-linecap="round"/>`;
+}
+
 function marks(doc, a, nbrs, label) {
   const st = doc.style, out = [], color = esc(atomColor(doc, a)), r = st.fontSize * 0.085;
   for (const { it, x, y, angle } of markSpots(doc, a, nbrs, label)) {
@@ -367,47 +378,50 @@ export function arrowIcon(spec) {
     : `<path d="${p.d}" stroke-width="${p.w}" stroke-linecap="butt"${p.dash ? ' stroke-dasharray="3 2"' : ''}/>`).join('');
 }
 
-/** Caption text: `_{}` and `^{}` set sub/superscripts; chem mode subscripts formula digits by itself. */
-export function textRuns(line, chem) {
-  const out = [];
-  const push = (t, k) => {
-    const p = out[out.length - 1];
-    if (p && p.k === k) p.t += t; else if (t) out.push({ t, k });
+/** Lines, runs and size of a caption. A caption with a `width` wraps its text; otherwise it is as wide as its longest line. */
+export function layoutText(o) {
+  const lh = o.size * 1.2, measure = r => {
+    const size = r.k ? o.size * 0.72 : o.size;
+    return { ...r, size, w: textWidth(r.t, size, o.font, o.bold || r.b, o.italic || r.i) };
   };
-  for (let i = 0; i < line.length;) {
-    let m = line.slice(i).match(/^([_^])\{([^}]*)\}/);
-    if (m) {
-      push(m[2], m[1] === '_' ? 'sub' : 'sup');
-      i += m[0].length;
-      continue;
-    }
-    if (chem && i && /[A-Za-z)\]]/.test(line[i - 1]) && (m = line.slice(i).match(/^\d+/))
-      && /(^|[\s(\[·,/+]|\d)(\(|\[|[A-Z])[A-Za-z()\[\]\d]*$/.test(line.slice(0, i))) {
-      push(m[0], 'sub');
-      i += m[0].length;
-      continue;
-    }
-    if (chem && i && /[A-Za-z)\]\d]/.test(line[i - 1]) && (m = line.slice(i).match(/^[+\-−](?=$|[\s,.;)])/))) {
-      push(m[0] === '+' ? '+' : '−', 'sup');
-      i++;
-      continue;
-    }
-    push(line[i++]);
-  }
-  return out;
+  const lines = o.text.split('\n').flatMap(t => wrap(textRuns(t, o.chem), o.width, measure))
+    .map(runs => ({ runs, w: runs.reduce((s, r) => s + r.w, 0) }));
+  return { w: o.width || Math.max(o.size * 0.4, ...lines.map(l => l.w)), h: lh * lines.length, lh, lines };
 }
 
-/** Lines, runs and size of a caption. */
-export function layoutText(o) {
-  const lh = o.size * 1.2, lines = o.text.split('\n').map(t => {
-    const runs = textRuns(t, o.chem).map(r => {
-      const size = r.k ? o.size * 0.72 : o.size;
-      return { ...r, size, w: textWidth(r.t, size, o.font, o.bold, o.italic) };
-    });
-    return { runs, w: runs.reduce((s, r) => s + r.w, 0) };
+/** Break runs into lines that fit the width: between words, or inside a word that is too long by itself. */
+function wrap(runs, width, measure) {
+  const all = runs.map(measure);
+  if (!width || all.reduce((s, r) => s + r.w, 0) <= width) return [all];
+  const words = [];
+  for (const r of runs) for (const t of r.t.split(/(\s+)/)) if (t) {
+    const space = !t.trim(), last = words.at(-1);
+    if (last && !space && !last.space) last.runs.push({ ...r, t }); else words.push({ space, runs: [{ ...r, t }] });
+  }
+  const lines = [[]], same = (a, b) => ['k', 'b', 'i', 'u', 's'].every(f => a[f] === b[f]);
+  let x = 0;
+  const put = (r, w) => {
+    const last = lines.at(-1).at(-1);
+    if (last && same(last, r)) last.t += r.t; else lines.at(-1).push({ ...r });
+    x += w;
+  };
+  const size = list => list.reduce((s, r) => s + measure(r).w, 0);
+  for (const word of words) {
+    const w = size(word.runs);
+    if (word.space) { if (x || lines.length === 1) word.runs.forEach(r => put(r, w)); continue; }
+    if (x && x + w > width) { lines.push([]); x = 0; }
+    if (w <= width) word.runs.forEach(r => put(r, measure(r).w));
+    else for (const r of word.runs) for (const t of r.t) {
+      const one = { ...r, t }, cw = measure(one).w;
+      if (x && x + cw > width) { lines.push([]); x = 0; }
+      put(one, cw);
+    }
+  }
+  return lines.map((line, i) => {
+    const last = line.at(-1);
+    if (last && i < lines.length - 1) last.t = last.t.trimEnd(); // the space where the line was broken
+    return line.filter(r => r.t).map(measure);
   });
-  const w = Math.max(o.size * 0.4, ...lines.map(l => l.w));
-  return { w, h: lh * lines.length, lh, lines };
 }
 
 /** Left edge of a caption of width w. */
@@ -430,7 +444,14 @@ function bracketPath(o) {
     }
     return `M${p(k)} ${n2(y1)}L${p(0)} ${n2(y1)}L${p(0)} ${n2(y2)}L${p(k)} ${n2(y2)}`;
   };
-  return side(x1, 1) + side(x2, -1);
+  return (o.sides !== 'right' ? side(x1, 1) : '') + (o.sides !== 'left' ? side(x2, -1) : '');
+}
+
+/** Where the subscript ('sub') or superscript ('sup') of brackets goes: { x, y (baseline), size, anchor, w }. */
+export function bracketText(o, doc, which) {
+  const size = doc.style.fontSize * 0.85, left = o.sides === 'left', w = textWidth(o[which] || '', size, doc.style.font);
+  const x = left ? Math.min(o.x1, o.x2) - 2 : Math.max(o.x1, o.x2) + 2, y = (which === 'sub' ? Math.max(o.y1, o.y2) : Math.min(o.y1, o.y2)) + size * 0.35;
+  return { x, y, size, w, anchor: left ? 'end' : 'start', box: [left ? x - w : x, y - size * 0.8, left ? x : x + w, y + size * 0.2] };
 }
 
 /** A free-form curve; its line stops short of any arrowhead. */
@@ -470,7 +491,9 @@ function objectMarkup(doc, o, embed) {
       let x = o.align === 'center' ? o.x - l.w / 2 : o.align === 'right' ? o.x - l.w : x0;
       const y = o.y + m.lh * i + o.size * 0.92;
       for (const r of l.runs) {
-        body += `<tspan x="${n2(x)}" y="${n2(y + (r.k === 'sub' ? o.size * 0.2 : r.k === 'sup' ? -o.size * 0.36 : 0))}"${r.k ? ` font-size="${n2(r.size)}"` : ''}>${esc(r.t)}</tspan>`;
+        const lines = [(o.underline || r.u) && 'underline', (o.strike || r.s) && 'line-through'].filter(Boolean).join(' ');
+        const look = (r.b ? ' font-weight="bold"' : '') + (r.i ? ' font-style="italic"' : '') + (lines ? ` text-decoration="${lines}"` : '');
+        body += `<tspan x="${n2(x)}" y="${n2(y + (r.k === 'sub' ? o.size * 0.2 : r.k === 'sup' ? -o.size * 0.36 : 0))}"${r.k ? ` font-size="${n2(r.size)}"` : ''}${look}>${esc(r.t)}</tspan>`;
         x += r.w;
       }
     });
@@ -479,11 +502,12 @@ function objectMarkup(doc, o, embed) {
   if (o.type === 'arrow')
     return `<g id="${o.id}" class="arrow arrow-${arrowKind(o)}">${arrowParts(o).map(p => paint(p, c, p.fill ? ' class="head"' : ' class="shaft"')).join('')}</g>`;
   if (o.type === 'bracket') {
-    const x = Math.max(o.x1, o.x2) + 2, sz = doc.style.fontSize;
-    const t = (v, y) => v
-      ? `<text font-family="${esc(doc.style.font)}, Arial, sans-serif" font-size="${n2(sz * 0.85)}" fill="${esc(c || '#000000')}" x="${n2(x)}" y="${n2(y)}">${esc(v)}</text>`
-      : '';
-    return `<g id="${o.id}" class="bracket">${paint({ d: bracketPath(o), w: o.w, join: true }, c)}${t(o.sub, Math.max(o.y1, o.y2) + sz * 0.3)}${t(o.sup, Math.min(o.y1, o.y2) + sz * 0.3)}</g>`;
+    const t = which => {
+      if (!o[which]) return '';
+      const { x, y, size, anchor } = bracketText(o, doc, which);
+      return `<text class="bracket-${which}" font-family="${esc(doc.style.font)}, Arial, sans-serif" font-size="${n2(size)}" fill="${esc(c || '#000000')}" x="${n2(x)}" y="${n2(y)}"${anchor === 'end' ? ' text-anchor="end"' : ''}>${esc(o[which])}</text>`;
+    };
+    return `<g id="${o.id}" class="bracket">${paint({ d: bracketPath(o), w: o.w, join: true }, c)}${t('sub')}${t('sup')}</g>`;
   }
   const x = Math.min(o.x1, o.x2), y = Math.min(o.y1, o.y2), w = Math.abs(o.x2 - o.x1), h = Math.abs(o.y2 - o.y1);
   if (o.kind === 'path') return pathMarkup(o);
@@ -572,7 +596,7 @@ export function renderDoc(doc, { embed = false } = {}) {
     if (bonds.length)
       out += `<g class="bonds">${bonds.map(b => `<g id="${b.id}" class="bond bond-${b.type}" data-order="${b.order}" data-atoms="${b.a} ${b.b}">${bondParts(doc, b, adj, labels).map(p => paint(p, b.color)).join('')}</g>`).join('')}</g>`;
     const atoms = ids.map(id => {
-      const a = doc.atoms[id], l = labels[id], m = marks(doc, a, adj[id], l);
+      const a = doc.atoms[id], l = labels[id], m = marks(doc, a, adj[id], l) + attachMarkup(doc, a, adj[id]);
       if (!l && !m) return '';
       const t = l
         ? `<text xml:space="preserve" font-size="${n2(st.fontSize)}" fill="${esc(atomColor(doc, a))}">${l.runs.map(r => `<tspan x="${n2(r.x)}" y="${n2(r.y)}"${r.k ? ` font-size="${n2(r.size)}"` : ''}>${esc(r.t)}</tspan>`).join('')}</text>`
@@ -582,8 +606,10 @@ export function renderDoc(doc, { embed = false } = {}) {
     if (atoms) out += `<g class="atoms" font-family="${esc(st.font)}, Arial, sans-serif">${atoms}</g>`;
     out += '</g>';
   });
-  return out + objs.filter(front).map(draw).join('');
+  return seeThrough(out + objs.filter(front).map(draw).join(''));
 }
+/** Colours with opacity (#rrggbbaa) become a colour and an opacity, which every SVG program understands. */
+export const seeThrough = markup => markup.replace(/ (fill|stroke)="#([0-9a-f]{6})([0-9a-f]{2})"/gi, (m, k, c, a) => ` ${k}="#${c}" ${k}-opacity="${+(parseInt(a, 16) / 255).toFixed(3)}"`);
 
 /** Bounding box [x0, y0, x1, y1] of a set of ids, or of everything. */
 export function bounds(doc, ids) {
@@ -598,6 +624,8 @@ export function bounds(doc, ids) {
     const a = doc.atoms[id], l = layoutLabel(doc, a, adj[id]);
     put(a.x, a.y);
     l?.boxes.forEach(x => put(...x));
+    const w = attachLine(doc, a, adj[id]);
+    if (w) put(w.x1, w.y1, w.x2, w.y2);
     if (a.charge || a.radical || a.lone) {
       const r = doc.style.fontSize * 0.8;
       put(a.x - r, a.y - r, a.x + r, a.y + r);
@@ -630,7 +658,9 @@ export function objectBox(o, doc) {
     b = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
   }
   if (o.kind === 'path' && (o.head || o.tail)) b = [b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3];
-  if (o.type === 'bracket' && doc && (o.sub || o.sup))
-    b[2] += 3 + textWidth(o.sub.length > o.sup.length ? o.sub : o.sup, doc.style.fontSize * 0.85, doc.style.font);
+  if (o.type === 'bracket' && doc) for (const which of ['sub', 'sup']) if (o[which]) {
+    const t = bracketText(o, doc, which).box;
+    b = [Math.min(b[0], t[0]), Math.min(b[1], t[1]), Math.max(b[2], t[2]), Math.max(b[3], t[3])];
+  }
   return b;
 }

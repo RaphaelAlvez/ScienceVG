@@ -1,9 +1,9 @@
 // Editing operations on a document. No DOM and no interaction state.
-import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing } from './model.js';
+import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing, captionsOn } from './model.js';
 import { parseLabel } from './chem.js';
-import { bounds, objectBox, doubleSide, chargeOf } from './render.js';
+import { bounds, objectBox, layoutText, textLeft, doubleSide, chargeOf } from './render.js';
 import { setPath, pathPoints } from './path.js';
-import { mirrorHeads } from './arrow.js';
+import { mirrorHeads, arrowMiddle } from './arrow.js';
 
 export const DEG = Math.PI / 180;
 
@@ -159,6 +159,7 @@ export function mergeOverlaps(doc, moved) {
       for (const k of ['el', 'label', 'charge', 'h', 'show', 'radical', 'lone', 'isotope']) t[k] = a[k];
     t.hl ||= a.hl;
     for (const r of Object.values(doc.rings)) r.atoms = r.atoms.map(i => i === id ? t.id : i);
+    for (const o of captionsOn(doc, new Set([id]))) o.on = t.id;
     for (const b of Object.values(doc.bonds)) {
       if (b.a !== id && b.b !== id) continue;
       const o = b.a === id ? b.b : b.a, dup = findBond(doc, o, t.id);
@@ -173,21 +174,18 @@ export function mergeOverlaps(doc, moved) {
   }
 }
 
-/** Apply a point map. `mirror` keeps stereochemistry by swapping wedges and hashes. */
+/** Apply a point map. `scale` resizes shapes and text boxes, but not the letters in them. `mirror` keeps stereochemistry by swapping wedges and hashes. */
 export function transform(doc, ids, fn, { scale = 1, mirror = false } = {}) {
   for (const id of ids) {
     const a = doc.atoms[id], o = doc.objects[id], b = doc.bonds[id];
     if (a) Object.assign(a, fn(a));
     if (o) {
       if (o.type === 'text') {
-        const bx = objectBox(o, doc),
-          w = bx[2] - bx[0],
-          h = bx[3] - bx[1],
-          off = o.x - bx[0],
-          c = fn({ x: (bx[0] + bx[2]) / 2, y: (bx[1] + bx[3]) / 2 });
-        o.size *= scale;
-        o.x = c.x - w * scale / 2 + off * scale;
-        o.y = c.y - h * scale / 2;
+        const [x0, y0, x1, y1] = objectBox(o, doc), c = fn({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }), part = (o.x - x0) / (x1 - x0);
+        if (o.width) o.width *= scale;
+        const { w, h } = layoutText(o);
+        o.x = c.x + (part - 0.5) * w;
+        o.y = c.y - h / 2;
       } else if (o.kind === 'path') setPath(o, pathPoints(o).map(fn));
       else if (o.type === 'arrow' || scale !== 1) {
         const p = fn({ x: o.x1, y: o.y1 }), q = fn({ x: o.x2, y: o.y2 });
@@ -218,7 +216,9 @@ export function extract(doc, ids) {
   }
   for (const b of Object.values(doc.bonds)) if (d.atoms[b.a] && d.atoms[b.b]) d.bonds[b.id] = b;
   for (const r of Object.values(doc.rings)) if (r.atoms.every(a => d.atoms[a])) d.rings[r.id] = r;
-  return JSON.parse(JSON.stringify(d));
+  const copy = JSON.parse(JSON.stringify(d));
+  for (const o of Object.values(copy.objects)) if (o.on && !copy.atoms[o.on] && !copy.objects[o.on]) o.on = null; // copied without its atom
+  return copy;
 }
 
 /** Copy `sub` into `doc`, scaled then shifted. Returns the new ids. */
@@ -233,25 +233,76 @@ export function insert(doc, sub, dx = 0, dy = 0, k = 1) {
   for (const r of Object.values(sub.rings)) fillRing(doc, r.atoms.map(a => map[a]), r.color);
   for (const o of Object.values(sub.objects)) {
     const c = addObject(doc, o);
+    map[o.id] = c.id;
     ids.add(c.id);
     for (const p of ['x', 'x1', 'x2']) if (p in c) c[p] = c[p] * k + dx;
     for (const p of ['y', 'y1', 'y2']) if (p in c) c[p] = c[p] * k + dy;
   }
+  for (const o of Object.values(sub.objects)) if (o.on) doc.objects[map[o.id]].on = map[o.on] || null;
+  renameGroups(doc, ids);
   return ids;
 }
 
+/* ---------- captions ---------- */
+/** Change the alignment of the text inside its box. The box stays where it is. */
+export function alignText(o, align) {
+  const { w } = layoutText(o), left = textLeft(o, w);
+  o.align = align;
+  o.x = left + { left: 0, center: w / 2, right: w }[align];
+}
+
+/** Where a caption on this atom or arrow is attached. */
+const anchor = (doc, id) => doc.atoms[id] || (doc.objects[id]?.type === 'arrow' ? arrowMiddle(doc.objects[id]) : null);
+
+/** After any edit: captions that did not move by themselves follow the atom or arrow they belong to. */
+export function followHosts(before, doc) {
+  for (const o of Object.values(doc.objects)) {
+    const old = o.on && before.objects[o.id];
+    if (!old || old.on !== o.on || old.x !== o.x || old.y !== o.y) continue;
+    const a = anchor(before, o.on), b = anchor(doc, o.on);
+    if (a && b) { o.x += b.x - a.x; o.y += b.y - a.y; }
+  }
+}
+
+/** The direction in which text beside an arrow is: away from its line, upwards (or to the right of a vertical arrow) for side 1. */
+function awayFrom(arrow, side) {
+  const dx = arrow.x2 - arrow.x1, dy = arrow.y2 - arrow.y1, l = Math.hypot(dx, dy) || 1;
+  const up = -dx / l < -0.01 || (Math.abs(dx / l) <= 0.01 && dy > 0) ? 1 : -1; // turn to the side that points up
+  return { x: dy / l * up * side, y: -dx / l * up * side };
+}
+const reach = (n, { w, h }) => Math.abs(n.x) * w / 2 + Math.abs(n.y) * h / 2;
+/** Which side of its arrow a caption is on: 1 above, -1 below. */
+export function sideOf(arrow, o) {
+  const { w, h } = layoutText(o), m = arrowMiddle(arrow), n = awayFrom(arrow, 1);
+  return (textLeft(o, w) + w / 2 - m.x) * n.x + (o.y + h / 2 - m.y) * n.y < 0 ? -1 : 1;
+}
+/** Put a centred caption beside the middle of an arrow. */
+export function placeBeside(arrow, o, side) {
+  const size = layoutText(o), m = arrowMiddle(arrow), n = awayFrom(arrow, side), gap = 2.5 + arrow.w * (arrow.shaft === 'single' ? 1 : 4) + reach(n, size);
+  o.align = 'center';
+  o.x = m.x + n.x * gap;
+  o.y = m.y + n.y * gap - size.h / 2;
+}
+/** Run an edit that changes the size of a caption beside an arrow, and let it grow away from the arrow. */
+export function growBeside(arrow, o, edit) {
+  const n = awayFrom(arrow, sideOf(arrow, o)), before = layoutText(o), y = o.y + before.h / 2;
+  edit();
+  const after = layoutText(o), more = reach(n, after) - reach(n, before);
+  o.x += n.x * more;
+  o.y = y + n.y * more - after.h / 2;
+}
+
 /* ---------- arranging ---------- */
-/** Whole molecules and single objects touched by a selection. */
+/** Whole molecules and single objects touched by a selection, each with the captions that belong to it. */
 export function unitsOf(doc, ids) {
-  return [
-    ...components(doc).filter(c => c.some(i => ids.has(i))).map(c => new Set(c)),
-    ...[...ids].filter(i => doc.objects[i]).map(i => new Set([i]))
-  ];
+  const units = [...components(doc).filter(c => c.some(i => ids.has(i))).map(c => new Set(c)), ...[...ids].filter(i => doc.objects[i] && !ids.has(doc.objects[i].on)).map(i => new Set([i]))];
+  for (const unit of units) for (const o of captionsOn(doc, unit)) if (!units.some(u => u.has(o.id))) unit.add(o.id);
+  return units;
 }
 
 /** Line up or distribute molecules and objects. `how`: left, center, right, top, middle, bottom, distH, distV. */
 export function align(doc, ids, how) {
-  const us = unitsOf(doc, ids).map(u => ({ u, b: bounds(doc, u) }));
+  const us = unitsOf(doc, ids).map(u => ({ u, b: bounds(doc, new Set([...u].filter(i => !u.has(doc.objects[i]?.on)))) }));
   if (us.length < 2) return;
   const all = bounds(doc, new Set(us.flatMap(x => [...x.u])));
   const shift = (u, dx, dy) => transform(doc, u, p => ({ x: p.x + dx, y: p.y + dy }));
@@ -357,6 +408,7 @@ export function applyStyle(doc, style, name) {
     if (o.type === 'text') {
       put(o, 'x', 'y');
       o.size *= f;
+      if (o.width) o.width *= f;
     } else {
       put(o, 'x1', 'y1');
       put(o, 'x2', 'y2');
@@ -428,5 +480,36 @@ export function stack(doc, ids, front) {
   for (const o of Object.values(doc.objects)) { // molecules share one layer, so objects that overlap have to change sides
     const b = objectBox(o, doc), apart = b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1];
     if (!ids.has(o.id) && !apart) o.back = front;
+  }
+}
+
+/* =================== groups =================== */
+// Atoms and objects can share a group name (field `group`). Selecting one of them selects the whole group.
+const groupOf = (doc, id) => (doc.atoms[id] || doc.objects[id] || doc.atoms[doc.bonds[id]?.a])?.group || null;
+
+/** These ids, plus everything in the same groups, with the bonds between atoms of those groups. */
+export function withGroups(doc, ids) {
+  const names = new Set([...ids].map(id => groupOf(doc, id)).filter(Boolean)), out = new Set(ids);
+  if (!names.size) return out;
+  for (const x of [...Object.values(doc.atoms), ...Object.values(doc.objects)]) if (names.has(x.group)) out.add(x.id);
+  for (const b of Object.values(doc.bonds)) if (names.has(doc.atoms[b.a].group) && names.has(doc.atoms[b.b].group)) out.add(b.id);
+  return out;
+}
+/** Make one group of the atoms and objects among these ids. Groups inside it are taken up in it. Returns its name. */
+export function group(doc, ids) {
+  const name = 'g' + doc.next++;
+  for (const id of withGroups(doc, ids)) { const x = doc.atoms[id] || doc.objects[id]; if (x) x.group = name; }
+  return name;
+}
+/** Undo the groups that these ids belong to. */
+export function ungroup(doc, ids) {
+  for (const id of withGroups(doc, ids)) { const x = doc.atoms[id] || doc.objects[id]; if (x) delete x.group; }
+}
+/** Give the groups among these ids new names, so a copy does not join the groups of the original. */
+export function renameGroups(doc, ids) {
+  const names = {};
+  for (const id of ids) {
+    const x = doc.atoms[id] || doc.objects[id];
+    if (x?.group) x.group = names[x.group] ||= 'g' + doc.next++;
   }
 }

@@ -1,6 +1,9 @@
-// Opens the ScienceVG drawings inside a Word or PowerPoint file. These files are zip archives with the pictures in a
-// "media" folder. The file itself is never changed: copy the edited drawing and paste it over the picture.
+// Opens the ScienceVG drawings inside a Word or PowerPoint file, and the ChemDraw drawings embedded in it.
+// These files are zip archives with the pictures in a "media" folder and embedded objects in "embeddings". The file itself is never changed: copy the edited drawing and paste it over the picture.
 import { readSVG, isDrawing } from '../src/core/svgfile.js';
+import { listZip } from '../src/core/zip.js';
+import { chemDrawInCompoundFile } from '../src/core/ole.js';
+import { readChemDraw } from './chemdraw/read.js';
 
 export default {
   id: 'office',
@@ -17,33 +20,13 @@ export default {
       if (!seen.has(same)) drawings.push(doc);
       seen.add(same);
     }
-    if (!drawings.length) throw new Error('It contains no pictures that were copied or saved from ScienceVG.');
+    // ChemDraw drawings pasted into the document are objects holding a .cdx file
+    const objects = listZip(bytes).filter(f => /(^|\/)embeddings\/[^/]+\.bin$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    for (const file of objects) {
+      const cdx = chemDrawInCompoundFile(await file.read());
+      if (cdx) drawings.push(readChemDraw(cdx).doc);
+    }
+    if (!drawings.length) throw new Error('It contains no ChemDraw drawings and no pictures copied or saved from ScienceVG.');
     return { drawings, notes: others ? [`${others} other SVG picture${others > 1 ? 's were' : ' was'} left out`] : [] };
   },
 };
-
-/** The files in a zip archive: [{ name, read() }]. */
-function listZip(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), bad = () => new Error('The file is damaged or protected with a password.');
-  let end = bytes.length - 22; // the directory is announced at the end, possibly followed by a comment
-  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
-  if (end < 0) throw bad();
-  const files = [];
-  let at = view.getUint32(end + 16, true);
-  for (let n = view.getUint16(end + 10, true); n > 0; n--) {
-    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw bad();
-    const method = view.getUint16(at + 10, true), size = view.getUint32(at + 20, true), header = view.getUint32(at + 42, true);
-    const nameEnd = at + 46 + view.getUint16(at + 28, true), name = new TextDecoder().decode(bytes.subarray(at + 46, nameEnd));
-    files.push({
-      name,
-      async read() {
-        const start = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true), data = bytes.subarray(start, start + size);
-        if (method === 0) return data;
-        if (method !== 8) throw bad();
-        return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-      },
-    });
-    at = nameEnd + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
-  }
-  return files;
-}

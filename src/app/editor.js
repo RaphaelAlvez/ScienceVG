@@ -1,15 +1,15 @@
 // The canvas: holds the drawing, the selection, the zoom and the undo history, and passes mouse input to the current tool.
 // What each tool does lives in the tools/ folder.
 // Events: 'change' (drawing), 'select', 'tool', 'view' (zoom), 'pointer' (mouse position).
-import { newDoc, pruneRings, components } from '../core/model.js';
-import { transform, DEG } from '../core/edit.js';
+import { newDoc, pruneRings, pruneCaptions, captionsOn, components, pageTop, pagesHeight, pageAt } from '../core/model.js';
+import { transform, followHosts, withGroups, DEG } from '../core/edit.js';
 import { renderDoc, bounds } from '../core/render.js';
 import { arrowMiddle } from '../core/arrow.js';
 import { Gesture } from './gesture.js';
 import { middle, rotation } from './geometry.js';
 import { hitTest } from './hit-testing.js';
 import { overlayMarkup } from './overlay.js';
-import { editAtomLabel, editCaption } from './text-box.js';
+import { editAtomLabel, editCaption, editArrowText, editBracketText } from './text-box.js';
 
 const PX = 96 / 72;        // screen pixels per point at 100 %
 const CLICK_LIMIT = 4;     // a press that moves less than this many pixels is a click
@@ -29,13 +29,13 @@ export class Editor extends EventTarget {
   box = null;              // the open text box
   color = null;            // ink for new objects; null is black
   brush = { highlight: '#ffd43b', ring: '#74c0fc' }; // last colours used for highlights and ring fills
-  text = { font: 'Arial', size: 10, bold: false, italic: false, align: 'left', chem: true }; // style for new captions
+  text = { font: 'Arial', size: 10, bold: false, italic: false, underline: false, strike: false, align: 'left', chem: true }; // style for new captions
 
   constructor(svg, scroller, registry) {
     super();
     Object.assign(this, { svg, scroller, registry });
     svg.innerHTML = `<defs><pattern id="gridp" width="14.4" height="14.4" patternUnits="userSpaceOnUse"><path d="M14.4 0H0V14.4" fill="none" stroke="#dbe3e6" stroke-width=".5"/></pattern></defs>
-      <rect class="grid" width="100%" height="100%" fill="url(#gridp)" visibility="hidden"/><g class="content"></g><g class="overlay"></g>`;
+      <g class="sheets"></g><rect class="grid" width="100%" height="100%" fill="url(#gridp)" visibility="hidden"/><g class="content"></g><g class="overlay"></g>`;
     this.content = svg.querySelector('.content');
     this.overlay = svg.querySelector('.overlay');
     svg.addEventListener('pointerdown', e => this.down(e));
@@ -71,6 +71,22 @@ export class Editor extends EventTarget {
     this.emit('change');
     this.emit('select');
   }
+  /** Everything about the drawing on the screen, to put it aside while another drawing is shown. */
+  snapshot() {
+    this.closeText();
+    return { doc: this.doc, undoStack: this.undoStack, redoStack: this.redoStack, sel: [...this.sel], zoom: this.zoom, scroll: [this.scroller.scrollLeft, this.scroller.scrollTop] };
+  }
+  /** Bring back a drawing put aside with snapshot(). */
+  restore(s) {
+    this.closeText(false);
+    Object.assign(this, { doc: s.doc, undoStack: s.undoStack, redoStack: s.redoStack, sel: new Set(s.sel), zoom: s.zoom, hover: null });
+    this.text.size = s.doc.style.fontSize;
+    this.render();
+    [this.scroller.scrollLeft, this.scroller.scrollTop] = s.scroll;
+    this.emit('view');
+    this.emit('change');
+    this.emit('select');
+  }
   /** Run an edit as one undo step: editor.change(doc => { ... }). Returns what the function returns. */
   change(edit) {
     this.closeText();
@@ -83,6 +99,8 @@ export class Editor extends EventTarget {
   /** Finish an edit that started from `base`. */
   record(base) {
     pruneRings(this.doc);
+    pruneCaptions(this.doc);
+    if (Object.values(this.doc.objects).some(o => o.on)) followHosts(JSON.parse(base), this.doc);
     const changed = JSON.stringify(this.doc) !== base;
     if (changed) {
       this.undoStack.push(base);
@@ -131,24 +149,26 @@ export class Editor extends EventTarget {
     for (const b of Object.values(this.doc.bonds)) if (this.sel.has(b.a) && this.sel.has(b.b)) s.add(b.id);
     return s;
   }
-  /** Everything that moves with the selection: also the ends of selected bonds and the bonds between them. */
+  /** Everything that moves with the selection: also the ends of selected bonds, the bonds between them, and attached captions. */
   full(sel = this.sel) {
     const s = new Set(sel);
     for (const id of sel) { const b = this.doc.bonds[id]; if (b) s.add(b.a).add(b.b); }
     for (const b of Object.values(this.doc.bonds)) if (s.has(b.a) && s.has(b.b)) s.add(b.id);
-    return s;
+    for (const o of captionsOn(this.doc, s)) s.add(o.id);
+    return withGroups(this.doc, s);
   }
   everything() { const d = this.doc; return new Set([...Object.keys(d.atoms), ...Object.keys(d.bonds), ...Object.keys(d.objects)]); }
   /** The selection, or everything when nothing is selected. */
   scope() { return this.sel.size ? this.full() : this.everything(); }
   /** Selected things of one kind: 'atoms', 'bonds' or 'objects'. */
   selected(kind) { return [...this.sel].map(id => this.doc[kind][id]).filter(Boolean); }
-  select(ids) { this.sel = new Set(ids); this.drawOverlay(); this.emit('select'); }
+  select(ids) { this.sel = withGroups(this.doc, [...ids].filter(id => this.has(id))); this.drawOverlay(); this.emit('select'); }
   selectAll() { this.setTool({ t: 'select' }); this.select(this.everything()); }
   selectMolecule(id, add = false) {
     const atom = this.doc.atoms[id] ? id : this.doc.bonds[id].a;
     const molecule = components(this.doc).find(c => c.includes(atom));
-    this.select(this.full(new Set([...(add ? this.sel : []), ...molecule])));
+    const bonds = Object.values(this.doc.bonds).filter(b => molecule.includes(b.a)).map(b => b.id);
+    this.select([...(add ? this.sel : []), ...molecule, ...bonds]);
   }
   /** What a keyboard shortcut should act on. A selection wins over whatever the pointer happens to be on. */
   targets() {
@@ -173,7 +193,18 @@ export class Editor extends EventTarget {
     this.emit('view');
   }
   fitWidth() { this.setZoom((this.scroller.clientWidth - 60) / this.doc.page.w / PX); }
-  fitPage() { this.setZoom(Math.min((this.scroller.clientWidth - 60) / this.doc.page.w, (this.scroller.clientHeight - 60) / this.doc.page.h) / PX); }
+  fitPage() {
+    const page = this.currentPage();
+    this.setZoom(Math.min((this.scroller.clientWidth - 60) / this.doc.page.w, (this.scroller.clientHeight - 60) / this.doc.page.h) / PX);
+    this.showPage(page);
+  }
+  /** The page in the middle of the view, counted from 0. */
+  currentPage() { return pageAt(this.doc, this.viewCentre().y); }
+  /** Scroll so that the top of a page is at the top of the view. */
+  showPage(i) {
+    const page = this.svg.getBoundingClientRect(), view = this.scroller.getBoundingClientRect();
+    this.scroller.scrollTop += page.top + pageTop(this.doc, i) * this.k - view.top - 12;
+  }
   /** Bring the whole drawing into view, or its top left corner when it is too big to read whole. */
   fitContent() {
     const b = bounds(this.doc), s = this.scroller;
@@ -194,8 +225,9 @@ export class Editor extends EventTarget {
 
   /* =================== drawing =================== */
   render() {
-    const { w, h } = this.doc.page;
+    const { w, h: one, count } = this.doc.page, h = pagesHeight(this.doc);
     this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    this.svg.querySelector('.sheets').innerHTML = Array.from({ length: count }, (_, i) => `<rect class="sheet" x="0" y="${pageTop(this.doc, i)}" width="${w}" height="${one}"/>`).join('');
     this.svg.style.width = w * this.k + 'px';
     this.svg.style.height = h * this.k + 'px';
     this.svg.querySelector('.grid').setAttribute('visibility', this.grid ? 'visible' : 'hidden');
@@ -211,6 +243,8 @@ export class Editor extends EventTarget {
   }
   /** The single selected arrow or line, which gets handles on its ends and middle instead of a box. */
   lineSel() { const o = this.sel.size === 1 && this.doc.objects[[...this.sel][0]]; return o?.type === 'arrow' ? o : null; }
+  /** The single selected caption. Its handles change the width of the box. */
+  textSel() { const o = this.sel.size === 1 && this.doc.objects[[...this.sel][0]]; return o?.type === 'text' ? o : null; }
   /** Drag handles of the selection: [name, x, y]. */
   handles() {
     const o = this.lineSel();
@@ -221,6 +255,7 @@ export class Editor extends EventTarget {
     const b = this.selBox();
     if (!b) return [];
     const pad = 5 / this.k, [x0, y0, x1, y1] = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
+    if (this.textSel()) return [['w', x0, (y0 + y1) / 2], ['e', x1, (y0 + y1) / 2]]; // only the width of a caption can be changed
     return [['nw', x0, y0], ['ne', x1, y0], ['sw', x0, y1], ['se', x1, y1], ['rot', (x0 + x1) / 2, y0 - 18 / this.k]];
   }
 
@@ -290,17 +325,27 @@ export class Editor extends EventTarget {
   }
 
   /* =================== text boxes =================== */
-  openBox(element, done) { this.svg.parentElement.append(element); this.box = { element, done }; element.focus(); element.select(); }
+  /** `extra` can add read(), for an element without a value, and what the text buttons need; see text-box.js. */
+  openBox(element, done, extra = {}) {
+    this.svg.parentElement.append(element);
+    this.box = { element, done, ...extra };
+    element.focus({ preventScroll: true }); // it is not in its place yet
+    if (element.select) element.select(); else getSelection().selectAllChildren(element);
+  }
   closeText(save = true) {
     const box = this.box;
     if (!box) return;
     this.box = null;
-    const text = box.element.value;
+    const text = box.read ? box.read() : box.element.value;
     box.element.remove();
     box.done(save ? text : null);
   }
   editAtom(id, ids) { editAtomLabel(this, id, ids); }
   editText(id, point) { editCaption(this, id, point); }
+  /** Write above (side 1) or below (side -1) an arrow. Opens the text that is already there. */
+  editArrowText(id, side) { editArrowText(this, id, side); }
+  /** Type the subscript (which = 'sub') or superscript ('sup') of brackets. */
+  editBracketText(id, which) { editBracketText(this, id, which); }
 
   /* =================== arrange =================== */
   turn(degrees) {

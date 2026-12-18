@@ -195,6 +195,21 @@ export function hill(f) {
 /** A formula as plain text, such as "C2H6O". */
 export const hillText = f => hill(f).map(([k, n]) => k + (n > 1 ? n : '')).join('');
 
+// Darkened element colours that stay legible as text on white.
+export const ELEMENT_COLORS = {
+  N: '#1f4fd8', O: '#d12020', S: '#94700a', P: '#c25e00', F: '#1a8238', Cl: '#1a8238', Br: '#8f2d17', I: '#6a1b9a', B: '#b0436e',
+  Si: '#7d6a3a', Se: '#a35f00'
+};
+const CHOSEN = {}; // colours the user picked for elements
+/** Give an element another colour for "Colour by element"; null is black, undefined the usual colour again. */
+export function setElementColor(el, color) { if (color === undefined) delete CHOSEN[el]; else CHOSEN[el] = color; }
+/** The colour of an element: the user's choice, else the usual one, else null for black. */
+export const colorOfElement = el => el in CHOSEN ? CHOSEN[el] : ELEMENT_COLORS[el] || (ELEMENTS[el]?.z > 20 ? '#4b6584' : null);
+/** The colour of an atom's element. A label such as CO2Me takes the colour of the atom it is attached by. */
+export function elementColor(a) {
+  return colorOfElement(a.label ? orientUnits(parseLabel(a.label).units)[0]?.text : a.el);
+}
+
 /** Average weight, exact mass and elemental percentages of a composition. */
 export function masses(f, charge = 0, isotopeShift = 0) {
   let mw = 0, exact = 0;

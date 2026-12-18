@@ -1,4 +1,4 @@
-// The tool palette on the left. Each entry is the id of a tool button from tools/, or a group of them.
+// The tool palette on the left. Tools of plugins are on the Plugins tab instead. Each entry is the id of a tool button from tools/, or a group of them.
 import { storage } from '../app/storage.js';
 import { icon } from './icons.js';
 import { $, h, withKeys } from './dom.js';
@@ -16,7 +16,7 @@ const ROWS = [
   [
     group('Arrows', 'arrow.forward', 'arrow.open', 'arrow.resonance', 'arrow.equilibrium', 'arrow.reversible', 'arrow.retro', 'arrow.dashed', 'arrow.failed', 'arrow.curved', 'arrow.fishhook'),
     group('Charges and electrons', 'charge.plus', 'charge.minus', 'charge.circledPlus', 'charge.circledMinus', 'electrons.radical', 'electrons.lone'),
-    group('Brackets', 'bracket.square', 'bracket.round', 'bracket.curly'),
+    group('Brackets', 'bracket.square', 'bracket.round', 'bracket.curly', 'bracket.round-left', 'bracket.round-right', 'bracket.square-left', 'bracket.square-right'),
     group('Shapes', 'shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'),
   ],
 ];
@@ -75,10 +75,8 @@ export function buildPalette(app) {
   }
 
   function rebuild() {
-    const fromPlugins = [...registry.buttons.values()].filter(b => b.source !== 'built-in').map(b => b.id);
-    const rows = fromPlugins.length ? [...ROWS, fromPlugins] : ROWS;
     buttons = [];
-    $('#palette').replaceChildren(...rows.flatMap((entries, i) => [...(i ? [h('hr')] : []), ...entries.map(e => typeof e === 'string' ? single(e) : grouped(e))]));
+    $('#palette').replaceChildren(...ROWS.flatMap((entries, i) => [...(i ? [h('hr')] : []), ...entries.map(e => typeof e === 'string' ? single(e) : grouped(e))]));
   }
   rebuild();
   return { rebuild, refresh: () => buttons.forEach(update => update()) };

@@ -7,8 +7,8 @@ import { toCDXML } from './write.js';
 
 export default {
   id: 'chemdraw',
-  name: 'ChemDraw (CDXML)',
-  description: 'An editable copy for people who use ChemDraw.',
+  name: 'ChemDraw',
+  description: 'Opens in ChemDraw with editable structures, arrows and text (.cdxml, ChemDraw\'s own format).',
   extensions: ['cdxml', 'cdx'],
   read: readChemDraw,
   extension: 'cdxml',

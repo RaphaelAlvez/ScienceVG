@@ -3,8 +3,8 @@
 // doc = {
 //   version, next (number for the next id), preset (name of the drawing style),
 //   style: { bondLength, lineWidth, boldWidth, bondSpacing, hashSpacing, margin, font, fontSize,
-//            showTerminalC, colorByElement, highlightStyle },
-//   page: { w, h },
+//            showTerminalC, highlightStyle },
+//   page: { w, h, count },  count pages of w × h, one below the other with PAGE_GAP between them
 //   atoms:   { a1: { id, x, y, el, label, charge, circled, radical, lone, isotope, h, show, color, hl, smiles } },
 //   bonds:   { b2: { id, a, b, order, type, pos, color, hl } },
 //   objects: { o3: { id, type: 'text' | 'arrow' | 'shape' | 'bracket', color, hl, back, ... } },
@@ -17,8 +17,12 @@
 //         circled draws the charge in a circle. smiles is the structure of a label that is not a standard abbreviation.
 // Bonds:  a and b are atom ids; wedges start at a. type is one of BOND_TYPES. pos places the second line: 'c', 'l', 'r'
 //         or null for automatic.
+// Atoms and objects with the same `group` are selected and moved together.
 // Objects: back draws them behind the molecules. The settings of arrows are explained in arrow.js.
-import { implicitH, overValent, parseLabel, masses, add, monoMass, readAtomText } from './chem.js';
+// Captions: x is the left edge, middle or right edge, depending on align. With a width the text is wrapped, otherwise it is null.
+//         on is the id of an atom or arrow that the caption belongs to: it moves, is copied and is deleted with it.
+//         Marks for formatting a part of the text are explained in caption.js.
+import { elementColor, implicitH, overValent, parseLabel, masses, add, monoMass, readAtomText } from './chem.js';
 import { parseSmiles, smilesFormula } from './smiles.js';
 import { completeArrow, SHAFTS, HEADS } from './arrow.js';
 
@@ -31,14 +35,22 @@ export const PRESETS = {
   'Presentation': { bondLength: 30, lineWidth: 1.6, boldWidth: 4.5, bondSpacing: 16, hashSpacing: 4.5, margin: 2.8, font: 'Arial', fontSize: 18 },
 };
 
+/** Space between pages, in points. */
+export const PAGE_GAP = 24;
+/** The top of a page (counted from 0), and the height of all pages together. */
+export const pageTop = (doc, i) => i * (doc.page.h + PAGE_GAP);
+export const pagesHeight = doc => doc.page.count * doc.page.h + (doc.page.count - 1) * PAGE_GAP;
+/** Which page a height is on, counted from 0. */
+export const pageAt = (doc, y) => Math.max(0, Math.min(doc.page.count - 1, Math.floor(y / (doc.page.h + PAGE_GAP))));
+
 /** Page sizes in points. */
 export const PAGES = { A4: [595.3, 841.9], Letter: [612, 792], A5: [419.5, 595.3], 'Slide 16:9': [960, 540] };
 export const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Times New Roman'];
 
 /** An empty drawing. */
 export const newDoc = (preset = 'ACS Document 1996', page = 'A4') => ({
-  version: 1, next: 1, preset, style: { ...PRESETS[preset], showTerminalC: false, colorByElement: false, highlightStyle: 'outline' },
-  page: { w: PAGES[page][0], h: PAGES[page][1] }, atoms: {}, bonds: {}, objects: {}, rings: {},
+  version: 1, next: 1, preset, style: { ...PRESETS[preset], showTerminalC: false, highlightStyle: 'outline' },
+  page: { w: PAGES[page][0], h: PAGES[page][1], count: 1 }, atoms: {}, bonds: {}, objects: {}, rings: {},
 });
 
 /** Add an atom and return it. `props` overrides any of the fields described above. */
@@ -96,7 +108,7 @@ export function adjacency(doc) {
 export const bondSum = nbrs => nbrs.reduce((s, n) => s + (n.b.type === 'dative' ? 0 : n.b.order), 0);
 
 /** Hydrogens on an atom: the number the user fixed, or the automatic one. */
-export const hCount = (a, nbrs) => a.el === '*' ? 0 : a.h ?? implicitH(a.el, a.charge, a.radical, bondSum(nbrs));
+export const hCount = (a, nbrs) => a.el === '*' || a.attach ? 0 : a.h ?? implicitH(a.el, a.charge, a.radical, bondSum(nbrs));
 
 /** Does the atom have too many bonds? */
 export const isOver = (a, nbrs) => a.el !== '*' && overValent(a.el, a.charge, bondSum(nbrs) + (a.h || 0));
@@ -105,6 +117,7 @@ export const isOver = (a, nbrs) => a.el !== '*' && overValent(a.el, a.charge, bo
 export function setAtomText(doc, id, text) {
   const a = doc.atoms[id], r = readAtomText(text);
   Object.assign(a, r, { smiles: null });
+  delete a.attach; // typing an element or label ends an attachment point
   if (r.h !== null && r.h === implicitH(a.el, a.charge, a.radical, bondSum(adjacency(doc)[id]))) a.h = null;
 }
 
@@ -114,6 +127,14 @@ export function atomText(a, nbrs) {
   if (a.el === 'C' && !a.show && !a.charge) return '';
   const h = hCount(a, nbrs), q = a.charge;
   return a.el + (h ? 'H' + (h > 1 ? h : '') : '') + (q ? (q > 0 ? '+' : '-') + (Math.abs(q) > 1 ? Math.abs(q) : '') : '');
+}
+
+/** Every colour used in the drawing, most used first. */
+export function documentColors(doc) {
+  const count = new Map(), add = c => c && count.set(c.toLowerCase(), (count.get(c.toLowerCase()) || 0) + 1);
+  for (const x of [...Object.values(doc.atoms), ...Object.values(doc.bonds), ...Object.values(doc.objects), ...Object.values(doc.rings)]) { add(x.color); add(x.hl); add(x.fill); }
+  count.delete('#000000');
+  return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 
 /* ---------- rings and ring fills ---------- */
@@ -171,6 +192,15 @@ export function pruneRings(doc, adj = adjacency(doc)) {
   for (const r of Object.values(doc.rings)) if (!ringClosed(r, adj)) delete doc.rings[r.id];
 }
 
+/** Captions can belong to atoms and arrows. */
+export const canCarryText = (doc, id) => !!doc.atoms[id] || doc.objects[id]?.type === 'arrow';
+/** The captions that belong to any of these ids. */
+export const captionsOn = (doc, ids) => Object.values(doc.objects).filter(o => o.on && ids.has(o.on));
+/** Delete captions whose atom or arrow is gone. */
+export function pruneCaptions(doc) {
+  for (const o of Object.values(doc.objects)) if (o.on && !canCarryText(doc, o.on)) delete doc.objects[o.id];
+}
+
 /** Are all bonds of a filled ring still there? */
 export const ringClosed = (r, adj) => r.atoms.every((a, i) => adj[a]?.some(n => n.o.id === r.atoms[(i + 1) % r.atoms.length]));
 
@@ -221,6 +251,7 @@ export function analyse(doc, ids) {
   const unknown = [];
   for (const id of list) {
     const a = doc.atoms[id];
+    if (a.attach) continue; // where the group is attached to something not drawn
     if (a.label) {
       const p = a.smiles ? { f: smilesFormula(a.smiles, bondSum(adj[id])), charge: 0 } : parseLabel(a.label);
       if (p.f) {
@@ -277,16 +308,18 @@ export function normalize(raw) {
   // Readers that turn anything unexpected into a safe value.
   const num = (v, d = 0) => Number.isFinite(+v) && v !== null ? Math.max(-1e5, Math.min(1e5, +v)) : d;
   const pick = (v, l, d) => l.includes(v) ? v : d;
-  const col = v => /^#[0-9a-f]{6}$/i.test(v) ? v : null;
+  const col = v => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v) ? v : null; // the last two digits, if any, are the opacity
   const str = v => typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, 5000) : '';
   const d = newDoc();
   const base = d.style, map = {};
   d.preset = str(raw.preset) || 'Custom';
   for (const k in base) if (k === 'highlightStyle') base[k] = pick(raw.style[k], ['outline', 'solid'], 'outline');
   else if (k === 'font') base.font = pick(raw.style.font, FONTS, 'Arial');
-  else if (k === 'showTerminalC' || k === 'colorByElement') base[k] = !!raw.style[k];
+  else if (k === 'showTerminalC') base[k] = !!raw.style[k];
   else base[k] = Math.max(0.1, num(raw.style[k], base[k]));
-  d.page = { w: Math.max(72, Math.min(20000, num(raw.page?.w, 595.3))), h: Math.max(72, Math.min(20000, num(raw.page?.h, 841.9))) };
+  d.page = { w: Math.max(72, Math.min(20000, num(raw.page?.w, 595.3))), h: Math.max(72, Math.min(20000, num(raw.page?.h, 841.9))), count: Math.max(1, Math.min(200, Math.round(num(raw.page?.count, 1)))) };
+  // Group names are made new as well; any text naming a group is fine, as long as it is the same within a group.
+  const groups = {}, groupName = g => typeof g === 'string' && g ? groups[g] ||= 'g' + d.next++ : null;
   for (const [k, a] of Object.entries(raw.atoms)) {
     const el = a.label ? '*' : implicitElement(a.el);
     map[k] = addAtom(d, num(a.x), num(a.y), {
@@ -295,9 +328,10 @@ export function normalize(raw) {
       isotope: Math.max(0, Math.round(num(a.isotope))), h: a.h === null || a.h === undefined
         ? null
         : Math.max(0, Math.round(num(a.h))), show: !!a.show, color: col(a.color), hl: col(a.hl),
-        smiles: a.label ? validSmiles(a.smiles) : null
+        smiles: a.label ? validSmiles(a.smiles) : null, ...(groupName(a.group) && { group: groupName(a.group) }), ...(a.attach && !a.label && { attach: true })
     }).id;
   }
+  if (raw.style.colorByElement) for (const a of Object.values(d.atoms)) a.color ||= elementColor(a); // this used to be a setting of the document
   for (const b of Object.values(raw.bonds || {})) if (map[b.a] && map[b.b])
     addBond(d, map[b.a], map[b.b], {
       order: pick(b.order, [1, 2, 3], 1), type: pick(b.type, BOND_TYPES, 'plain'), pos: pick(b.pos, ['c', 'l', 'r'], null),
@@ -308,13 +342,14 @@ export function normalize(raw) {
     if (atoms.length > 2 && atoms.every(Boolean) && col(r.color)) fillRing(d, atoms, col(r.color));
   }
   pruneRings(d);
+  const objects = new Map();
   for (const o of Object.values(raw.objects || {})) {
-    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket'], null), color: col(o.color), hl: col(o.hl), back: !!o.back };
+    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket'], null), color: col(o.color), hl: col(o.hl), back: !!o.back, ...(groupName(o.group) && { group: groupName(o.group) }) };
     if (!c.type) continue;
     if (c.type === 'text')
       Object.assign(c, {
         x: num(o.x), y: num(o.y), text: str(o.text), size: Math.max(1, num(o.size, 10)), font: pick(o.font, FONTS, 'Arial'),
-        bold: !!o.bold, italic: !!o.italic, chem: !!o.chem, align: pick(o.align, ['left', 'center', 'right'], 'left')
+        bold: !!o.bold, italic: !!o.italic, underline: !!o.underline, strike: !!o.strike, chem: !!o.chem, width: o.width ? Math.max(1, num(o.width)) : null, on: null, align: pick(o.align, ['left', 'center', 'right'], 'left')
       });
     else Object.assign(c, { x1: num(o.x1), y1: num(o.y1), x2: num(o.x2), y2: num(o.y2), w: Math.max(0.1, num(o.w, 0.6)), dash: !!o.dash });
     if (c.type === 'arrow') {
@@ -334,9 +369,12 @@ export function normalize(raw) {
       if (!/^p[0-9a-z]+$/.test(o.img)) continue;
       c.img = o.img;
     }
-    if (c.type === 'bracket') Object.assign(c, { kind: pick(o.kind, ['square', 'round', 'curly'], 'square'), sub: str(o.sub), sup: str(o.sup) });
-    addObject(d, c);
+    if (c.type === 'bracket') Object.assign(c, { kind: pick(o.kind, ['square', 'round', 'curly'], 'square'), sides: pick(o.sides, ['both', 'left', 'right'], 'both'), sub: str(o.sub), sup: str(o.sup) });
+    const made = addObject(d, c);
+    objects.set(o, made);
+    if (o.id) map[o.id] = made.id;
   }
+  for (const [o, made] of objects) if (made.type === 'text' && o.on !== o.id && canCarryText(d, map[o.on])) made.on = map[o.on];
   return d;
 }
 

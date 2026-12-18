@@ -92,6 +92,7 @@ function fromTree(root) {
   function caption(t, ctx, z, plain) {
     const runs = runsOf(t);
     if (!runs.some(r => r.t.trim())) return;
+    const main = major(runs, r => r.face & 7) || 0; // bold, italic and underline of most of the text
     const breaks = new Set(), all = runs.map(r => r.t).join('');
     for (const p of nums(t.at.LineStarts).slice(0, -1)) if (p > 0 && p < all.length && all[p] !== '\n' && all[p - 1] !== '\n') breaks.add(p);
     let n = 0, text = '';
@@ -103,13 +104,16 @@ function fromTree(root) {
         n += c.length;
       }
       const k = (r.face & 96) === 32 ? '_' : (r.face & 96) === 64 ? '^' : '';
-      text += k ? part.split('\n').map(x => x.trim() ? `${k}{${x.replace(/}/g, ')')}}` : x).join('\n') : part;
+      // What only a part of the caption has is written as marks; see src/core/caption.js.
+      const marks = [[1, '\\b'], [2, '\\i'], [4, '\\u']].filter(([bit]) => r.face & bit && !(main & bit)).map(([, mark]) => mark + '{');
+      if (k) marks.push(k + '{');
+      text += marks.length ? part.split('\n').map(x => x.trim() ? marks.join('') + x.replace(/}/g, '\\}') + '}'.repeat(marks.length) : x).join('\n') : part;
     }
     const size = major(runs, r => r.size) || +ctx.CaptionSize || 10,
-      face = major(runs, r => r.face & 3) || 0,
       name = fonts[major(runs.filter(r => fonts[r.font] !== 'Symbol'), r => r.font)] || 'Arial',
       tint = major(runs, r => r.color);
-    if (new Set(runs.filter(r => r.t.trim()).map(r => [r.size, r.face & 3, r.color].join())).size > 1)
+    const shown = runs.filter(r => r.t.trim());
+    if (new Set(shown.map(r => [r.size, r.color].join())).size > 1 || shown.some(r => main & 7 & ~r.face))
       note('captions that mix styles now use their main one');
     if (!FONTS.includes(name)) oddFonts.add(name);
     const j = t.at.Justification || t.at.CaptionJustification || t.at.LabelJustification || ctx.CaptionJustification,
@@ -126,7 +130,7 @@ function fromTree(root) {
           ? name
           : /times|roman|serif|garamond|cambria|palatino/i.test(name)
             ? 'Times New Roman'
-            : /courier|mono|consol/i.test(name) ? 'Courier New' : 'Arial', bold: !!(face & 1), italic: !!(face & 2),
+            : /courier|mono|consol/i.test(name) ? 'Courier New' : 'Arial', bold: !!(main & 1), italic: !!(main & 2), underline: !!(main & 4),
             chem: runs.some(r => (r.face & 96) === 96), align, color: color(tint ?? t.at.color ?? ctx.color)
       }
     });

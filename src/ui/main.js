@@ -1,4 +1,6 @@
 // Starts the program: registers the built-in features, creates the canvas, and builds the window around it.
+import { setUsedColors } from './menus.js';
+import { documentColors } from '../core/model.js';
 import { builtins } from '../generated/contents.js'; // made by build.mjs from tools/, importers/, plugins/ and abbreviations/
 import shortcuts from '../../shortcuts.js';
 import { Registry } from '../app/registry.js';
@@ -8,8 +10,8 @@ import { Files } from '../app/files.js';
 import { Plugins } from '../app/plugins.js';
 import { core } from '../app/core-api.js';
 import { loadOwnAbbreviations } from '../app/abbreviation-commands.js';
-import { $ } from './dom.js';
-import { toast, confirmBox, ask, chooseDrawing } from './dialogs.js';
+import { $, h, field } from './dom.js';
+import { toast, confirmBox, ask, chooseDrawing, openDialog } from './dialogs.js';
 import { showShortcuts } from './shortcuts-dialog.js';
 import { showPlugins } from './plugins-dialog.js';
 import { showAbbreviations } from './abbreviations-dialog.js';
@@ -17,6 +19,7 @@ import { buildRibbon } from './ribbon.js';
 import { buildPalette } from './palette.js';
 import { buildBars } from './bars.js';
 import { buildRulers } from './rulers.js';
+import { buildDocTabs } from './doc-tabs.js';
 import { drawPane } from './properties.js';
 import { listenToKeys } from './keyboard.js';
 import { listenToRightClicks } from './context-menu.js';
@@ -34,7 +37,7 @@ registerBuiltins(app.registry, builtins, shortcuts);
 loadOwnAbbreviations();
 app.editor = new Editor($('#stage'), $('#scroller'), app.registry);
 app.ui = {
-  toast, ask, chooseDrawing, confirm: confirmBox, refresh,
+  toast, ask, chooseDrawing, confirm: confirmBox, refresh, openDialog, h, field,
   showShortcuts: () => showShortcuts(app),
   showPlugins: () => showPlugins(app),
   showAbbreviations: () => showAbbreviations(app),
@@ -55,7 +58,7 @@ function refresh() {
     drawPane(app);
   });
 }
-for (const event of ['change', 'select', 'tool', 'view']) app.editor.addEventListener(event, refresh);
+for (const event of ['change', 'select', 'tool', 'view', 'textcursor']) app.editor.addEventListener(event, refresh);
 app.registry.addEventListener('change', () => { parts.forEach(part => part.rebuild?.()); refresh(); });
 
 listenToKeys(app);
@@ -66,11 +69,13 @@ addEventListener('drop', async e => {
   const file = e.dataTransfer.files[0];
   if (!file) return;
   if (/\.m?js$/i.test(file.name)) app.plugins.install(file);
-  else if (await app.files.mayDiscard()) app.files.read(file);
+  else app.files.read(file);
 });
 
 app.plugins.start(builtins.plugins).then(() => app.editor.render()); // a plugin may have added abbreviations
 app.files.recover();
+buildDocTabs(app);
+setUsedColors(() => documentColors(app.editor.doc));
 refresh();
 requestAnimationFrame(() => { // start with the page centred when it is wider than the window
   const s = app.editor.scroller;

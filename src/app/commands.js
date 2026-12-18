@@ -2,10 +2,12 @@
 //   run(app, value, extra): `value` is the text after the id, as in 'atom.label OMe'; `extra` is passed by buttons.
 //   enabled(app), active(app): optional, for greying out or pressing in a button.
 //   Returning false means "nothing to do here", which lets the browser handle the key.
-import { PRESETS, setAtomText, fillRing, ringsWithin, analyse, addObject } from '../core/model.js';
+import { PRESETS, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP } from '../core/model.js';
 import * as edit from '../core/edit.js';
+import { splitArrow, ellipseToArrows } from '../core/arrow.js';
 import { bounds } from '../core/render.js';
-import { hillText } from '../core/chem.js';
+import { hillText, elementColor } from '../core/chem.js';
+import { captionStyle, setCaptionStyle, toggleCaptionFormat } from './caption-style.js';
 import { contract, expand } from './abbreviation-commands.js';
 
 const hasSelection = app => app.editor.sel.size > 0;
@@ -15,6 +17,9 @@ const BONDS = {
   hollow: [1, 'hollow'], bold: [1, 'bold'], dash: [1, 'dash'], wavy: [1, 'wavy'], dative: [1, 'dative'],
 };
 const RINGS = { benzene: { n: 6, aromatic: true }, chair: { n: 6, chair: true } };
+
+/** Shapes with an inside: boxes, ellipses and closed curves. */
+export const canFill = o => o.type === 'shape' && o.kind !== 'image' && o.kind !== 'line' && (o.kind !== 'path' || o.closed);
 
 export const commands = [
   /* =================== file =================== */
@@ -28,6 +33,9 @@ export const commands = [
   { id: 'edit.redo', name: 'Redo', icon: 'redo', enabled: app => app.editor.redoStack.length > 0, run: app => app.editor.redo() },
   { id: 'edit.cut', name: 'Cut', icon: 'cut', enabled: hasSelection, run: app => copy(app, true) },
   { id: 'edit.copy', name: 'Copy', icon: 'copy', enabled: hasSelection, run: app => copy(app, false) },
+  { id: 'edit.copyAs', name: 'Copy as', icon: 'copy-as', run: (app, kind) => app.files.copyAs(kind || 'png') },
+  { id: 'file.exportChemDraw', name: 'Export to ChemDraw', icon: 'ring-a', run: app => app.files.export('chemdraw') },
+  { id: 'file.exportPowerPoint', name: 'Export to PowerPoint', icon: 'slides', run: app => app.files.export('pptx') },
   { id: 'edit.paste', name: 'Paste', icon: 'paste', run: app => app.files.paste() },
   { id: 'edit.selectAll', name: 'Select all', icon: 'all', run: app => app.editor.selectAll() },
   {
@@ -107,6 +115,40 @@ export const commands = [
   { id: 'abbreviation.contract', name: 'Shorten to a label', icon: 'contract', run: contract },
   { id: 'abbreviation.library', name: 'Abbreviations', icon: 'library', run: app => app.ui.showAbbreviations() },
 
+  /* =================== captions =================== */
+  ...[['bold', 'Bold'], ['italic', 'Italic'], ['underline', 'Underline'], ['strike', 'Strikethrough'], ['sub', 'Subscript'], ['sup', 'Superscript']].map(([format, name]) => ({
+    id: 'text.' + format, name, icon: format, active: app => !!captionStyle(app.editor)[format], run: app => toggleCaptionFormat(app, format),
+  })),
+  { id: 'text.formula', name: 'Chemical formula', icon: 'chem', active: app => captionStyle(app.editor).chem, run: app => setCaptionStyle(app, { chem: !captionStyle(app.editor).chem }) },
+  {
+    id: 'text.fit', name: 'Fit the box to the text', icon: 'fitw',
+    run({ editor }) { // the box gets as wide as its longest line again
+      const ids = editor.selected('objects').filter(o => o.type === 'text' && o.width).map(o => o.id);
+      editor.change(doc => ids.forEach(id => { const o = doc.objects[id], { align } = o; edit.alignText(o, 'left'); o.width = null; edit.alignText(o, align); }));
+    },
+  },
+  {
+    id: 'text.attach', name: 'Attach to the nearest atom', icon: 'text',
+    run({ editor, ui }) { // it then moves with the structure
+      const captions = editor.selected('objects').filter(o => o.type === 'text');
+      let n = 0;
+      editor.change(doc => captions.forEach(({ id }) => {
+        const b = bounds(doc, new Set([id])), atom = edit.atomNear(doc, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }, doc.style.bondLength * 2);
+        if (atom) { doc.objects[id].on = atom.id; n++; }
+      }));
+      ui.toast(n ? `Attached ${n} caption${n > 1 ? 's' : ''}. They now move with the structure.` : 'There is no atom close enough.');
+    },
+  },
+  { id: 'text.detach', name: 'Detach', icon: 'text', run: ({ editor }) => { const ids = editor.selected('objects').map(o => o.id); editor.change(doc => ids.forEach(id => { if (doc.objects[id].on) doc.objects[id].on = null; })); } },
+  {
+    id: 'arrow.text', name: side => `Text ${side} the arrow`, icon: 'text', // value: above or below
+    run({ editor, ui }, side) {
+      const arrow = editor.selected('objects').find(o => o.type === 'arrow');
+      if (!arrow) return ui.toast('Select an arrow first.');
+      editor.editArrowText(arrow.id, side === 'below' ? -1 : 1);
+    },
+  },
+
   /* =================== structure and arrangement =================== */
   {
     id: 'structure.clean', name: 'Clean up', icon: 'clean',
@@ -133,6 +175,30 @@ export const commands = [
   { id: 'arrange.rotateRight', name: 'Rotate right', icon: 'rotr', run: app => app.editor.turn(90) },
   { id: 'arrange.flipHorizontal', name: 'Flip horizontal', icon: 'fliph', run: app => app.editor.flip('h') },
   { id: 'arrange.flipVertical', name: 'Flip vertical', icon: 'flipv', run: app => app.editor.flip('v') },
+  {
+    id: 'arrange.group', name: 'Group', icon: 'group',
+    run({ editor, ui }) {
+      const ids = editor.full();
+      if (edit.unitsOf(editor.doc, ids).length < 2 && ![...ids].some(id => editor.doc.objects[id])) return ui.toast('Select two or more things to group.');
+      editor.change(doc => edit.group(doc, ids));
+      editor.select(ids);
+      ui.toast('Grouped. Click any part to select the whole group.');
+    },
+  },
+  { id: 'arrange.ungroup', name: 'Ungroup', icon: 'ungroup', run: ({ editor }) => { const ids = editor.full(); editor.change(doc => edit.ungroup(doc, ids)); } },
+  {
+    id: 'arrow.break', name: 'Break in two', icon: 'cut',
+    run({ editor, ui }) { // arrows break at their middle; circles and ellipses become two curved arrows
+      const ids = editor.selected('objects').filter(o => o.type === 'arrow' || (o.type === 'shape' && o.kind === 'ellipse')).map(o => o.id);
+      if (!ids.length) return ui.toast('Select an arrow, a line or a circle first.');
+      const made = editor.change(doc => ids.flatMap(id => {
+        const o = doc.objects[id], parts = o.type === 'arrow' ? splitArrow(o) : ellipseToArrows(o);
+        delete doc.objects[id];
+        return parts.map(p => addObject(doc, p).id);
+      }));
+      editor.select(made);
+    },
+  },
   { id: 'arrange.front', name: 'Bring to front', icon: 'front', run: app => order(app, true) },
   { id: 'arrange.back', name: 'Send to back', icon: 'back', run: app => order(app, false) },
   {
@@ -150,14 +216,24 @@ export const commands = [
     id: 'style.preset', name: name => `${name} style`, icon: 'settings',
     run({ editor }, name) { editor.change(doc => { edit.applyStyle(doc, PRESETS[name], name); editor.text.size = doc.style.fontSize; }); },
   },
-  { id: 'style.colorByElement', name: 'By element', icon: 'element', active: app => app.editor.doc.style.colorByElement, run: app => app.editor.change(doc => { doc.style.colorByElement = !doc.style.colorByElement; }) },
-  { id: 'style.outlineHighlights', name: 'Outline', icon: 'outline', active: app => app.editor.doc.style.highlightStyle !== 'solid', run: app => app.editor.change(doc => { doc.style.highlightStyle = doc.style.highlightStyle === 'solid' ? 'outline' : 'solid'; }) },
+  {
+    // Done once: each selected atom (or every atom) gets the colour of its element. Any atom can be recoloured afterwards.
+    id: 'style.colorByElement', name: 'Colour by element', icon: 'element',
+    run({ editor, ui }) {
+      const atoms = [...(editor.sel.size ? editor.full() : Object.keys(editor.doc.atoms))].filter(id => editor.doc.atoms[id]);
+      if (!atoms.length) return ui.toast(editor.sel.size ? 'No atoms are selected.' : 'Draw a structure first.');
+      editor.change(doc => atoms.forEach(id => { doc.atoms[id].color = elementColor(doc.atoms[id]); }));
+      ui.refresh();
+    },
+  },
+  { id: 'style.outlineHighlights', name: 'Draw highlights as outlines', icon: 'outline', active: app => app.editor.doc.style.highlightStyle !== 'solid', run: app => app.editor.change(doc => { doc.style.highlightStyle = doc.style.highlightStyle === 'solid' ? 'outline' : 'solid'; }) },
   { id: 'style.endCarbons', name: 'End carbons', icon: 'name', active: app => app.editor.doc.style.showTerminalC, run: app => app.editor.change(doc => { doc.style.showTerminalC = !doc.style.showTerminalC; }) },
   {
     id: 'style.color', name: 'Colour', icon: 'color',
     run({ editor, ui }, value, color) {
       const ink = color === '#000000' ? null : color;
       editor.color = ink;
+      if (editor.box?.restyle) return editor.box.restyle({ color: ink });
       if (!editor.sel.size) return editor.setTool({ t: 'paint', kind: 'color', color: ink });
       const ids = editor.picked();
       editor.change(doc => { for (const id of ids) { const x = doc.atoms[id] || doc.bonds[id] || doc.objects[id]; if (x) x.color = ink; } });
@@ -174,14 +250,41 @@ export const commands = [
     },
   },
   {
-    id: 'style.ringFill', name: 'Ring fill', icon: 'fill',
+    // Fills selected rings and shapes. Without a selection, a brush fills what is clicked.
+    id: 'style.ringFill', name: 'Fill', icon: 'fill',
     run({ editor, ui }, value, color) {
-      if (color) editor.brush.ring = color;
-      const rings = editor.sel.size ? ringsWithin(editor.doc, editor.full()) : [];
-      if (rings.length) return editor.change(doc => rings.forEach(ring => fillRing(doc, ring, color)));
-      if (editor.sel.size) ui.toast('No whole ring is selected. Click inside a ring to fill it.');
+      if (color !== undefined) editor.brush.ring = color;
+      const rings = editor.sel.size ? ringsWithin(editor.doc, editor.full()) : [], shapes = editor.selected('objects').filter(canFill).map(o => o.id);
+      if (rings.length || shapes.length) return editor.change(doc => { rings.forEach(ring => fillRing(doc, ring, color)); shapes.forEach(id => { doc.objects[id].fill = color; }); });
+      if (editor.sel.size) ui.toast('Nothing that can be filled is selected: select a whole ring or a shape.');
       editor.setTool({ t: 'paint', kind: 'ring', color });
     },
+  },
+
+  /* =================== pages =================== */
+  {
+    id: 'page.add', name: 'Add page', icon: 'page',
+    run({ editor }) { editor.change(doc => { doc.page.count++; }); editor.showPage(editor.doc.page.count - 1); },
+  },
+  {
+    id: 'page.delete', name: 'Delete page', icon: 'delete',
+    async run({ editor, ui }) { // the page in view; what is on it is deleted, and the pages below move up
+      const { doc } = editor;
+      if (doc.page.count < 2) return ui.toast('A drawing has at least one page.');
+      const page = editor.currentPage(), top = pageTop(doc, page), step = doc.page.h + PAGE_GAP, bottom = top + step;
+      const on = [...editor.everything()].filter(id => { const b = bounds(doc, new Set([id])); return b && (b[1] + b[3]) / 2 >= top && (b[1] + b[3]) / 2 < bottom; });
+      if (on.length && await ui.confirm(`Delete page ${page + 1}?`, 'What is on this page is deleted too.', [['delete', 'Delete', true], ['cancel', 'Cancel']]) !== 'delete') return;
+      editor.change(doc => {
+        edit.removeIds(doc, new Set(on));
+        const below = [...Object.keys(doc.atoms), ...Object.keys(doc.objects)].filter(id => { const b = bounds(doc, new Set([id])); return b && (b[1] + b[3]) / 2 >= bottom; });
+        edit.transform(doc, new Set(below), p => ({ x: p.x, y: p.y - step }));
+        doc.page.count--;
+      });
+    },
+  },
+  {
+    id: 'page.go', name: n => `Page ${n}`, icon: 'page',
+    run({ editor }, n) { editor.showPage(Math.max(0, Math.min(editor.doc.page.count - 1, n - 1))); },
   },
 
   /* =================== view and help =================== */

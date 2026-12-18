@@ -3,12 +3,18 @@ import { atomNear } from '../core/edit.js';
 import { adjacency, findRings } from '../core/model.js';
 import { samplePath } from '../core/path.js';
 import { arrowPoints } from '../core/arrow.js';
-import { layoutLabel, objectBox } from '../core/render.js';
+import { layoutLabel, objectBox, bracketText } from '../core/render.js';
 import { middle, segmentDistance, insidePolygon } from './geometry.js';
 
 /** The atom, bond or object at a point: { type, id } or null. `k` is screen pixels per point. */
 export function hitTest(doc, p, k) {
   const L = doc.style.bondLength;
+  // 0. A caption that belongs to an atom, such as its number, unless the atom is closer.
+  const number = Object.values(doc.objects).reverse().find(o => doc.atoms[o.on] && hitObject(doc, o, p, 1 / k));
+  if (number) {
+    const m = middle(objectBox(number, doc)), away = q => Math.hypot(q.x - p.x, q.y - p.y);
+    if (away(m) < away(doc.atoms[number.on])) return { type: 'obj', id: number.id };
+  }
   // 1. Atoms: near the position, or anywhere on the label.
   let atom = atomNear(doc, p, Math.max(L * 0.28, 5 / k));
   if (!atom) {
@@ -37,8 +43,26 @@ function hitObject(doc, o, p, reach) {
   if (p.x < b[0] - reach || p.x > b[2] + reach || p.y < b[1] - reach || p.y > b[3] + reach) return false;
   if (o.type === 'text' || o.fill || o.kind === 'image') return true;
   if (o.kind === 'path') return on(samplePath(o));
+  if (o.type === 'bracket') return !!bracketTextAt(doc, o, p, reach) || bracketSide(o, p) < reach + 4;
   const sides = Math.min(p.x - b[0], b[2] - p.x);
-  return o.type === 'bracket' ? sides < reach + 4 : Math.min(sides, p.y - b[1], b[3] - p.y) < reach + 2;
+  return Math.min(sides, p.y - b[1], b[3] - p.y) < reach + 2;
+}
+
+/** How far a point is from the drawn side(s) of brackets, across. */
+function bracketSide(o, p) {
+  const x0 = Math.min(o.x1, o.x2), x1 = Math.max(o.x1, o.x2);
+  if (p.y < Math.min(o.y1, o.y2) - 3 || p.y > Math.max(o.y1, o.y2) + 3) return Infinity;
+  return Math.min(o.sides === 'right' ? Infinity : Math.abs(p.x - x0), o.sides === 'left' ? Infinity : Math.abs(x1 - p.x));
+}
+/** Is the point on the subscript or superscript of brackets, or where an empty one would go? Gives 'sub', 'sup' or null. */
+export function bracketTextAt(doc, o, p, reach = 0, empty = false) {
+  for (const which of ['sub', 'sup']) {
+    if (!o[which] && !empty) continue;
+    const { box, size } = bracketText(o, doc, which), right = o[which] ? box[2] : box[0] + size * 1.5, left = o[which] ? box[0] : box[2] - size * 1.5;
+    const [x0, x1] = o.sides === 'left' ? [left, box[2]] : [box[0], right];
+    if (p.x > x0 - reach && p.x < x1 + reach && p.y > box[1] - reach && p.y < box[3] + reach) return which;
+  }
+  return null;
 }
 
 /** The smallest ring around a point. */

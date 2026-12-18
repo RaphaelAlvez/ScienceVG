@@ -3,12 +3,20 @@ import { PRESETS, PAGES, FONTS } from '../core/model.js';
 import { esc } from '../core/render.js';
 import { icon } from './icons.js';
 import { $, h, withKeys } from './dom.js';
-import { menu, colorMenu, periodicMenu, SOFT } from './menus.js';
+import { captionStyle, setCaptionStyle } from '../app/caption-style.js';
+import { elementChips, elementEvents } from '../app/elements.js';
+import { copyAsItems } from './copy-as.js';
+import { symbolPanel } from './symbols.js';
+import { itemMenu, menu, colorMenu, periodicMenu, inkActions, highlightActions, SOFT } from './menus.js';
 import { styleSample } from './thumbnails.js';
 import { showStyleDialog } from './style-dialog.js';
 import { showFileScreen } from './file-screen.js';
 
-const ELEMENT_CHIPS = ['C', 'N', 'O', 'S', 'P', 'H', 'F', 'Cl', 'Br', 'I', 'B', 'Si'];
+/** The colour of the selection, when everything in it has the same one. */
+function selectionColor(editor) {
+  const colors = new Set([...editor.picked()].map(id => (editor.doc.atoms[id] || editor.doc.bonds[id] || editor.doc.objects[id])?.color || '#000000'));
+  return colors.size === 1 ? [...colors][0] : null;
+}
 const GROUP_CHIPS = ['Me', 'Et', 'iPr', 'tBu', 'Ph', 'Bn', 'OMe', 'OH', 'CO2H', 'CO2Me', 'CN', 'NO2', 'CF3', 'Boc', 'Cbz', 'TMS', 'TBS', 'Ts', 'R', 'X'];
 const FONT_SIZES = [6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48];
 const ALIGNMENTS = [['Left', 'left'], ['Centre', 'center'], ['Right', 'right'], ['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom'], ['Distribute across', 'distH'], ['Distribute down', 'distV']];
@@ -53,7 +61,7 @@ export function buildRibbon(app) {
     el => { el.value = get(); });
   /** A button that shows the current colour and opens a colour menu. */
   const colorButton = (label, commandId, kind, current, options) => {
-    const el = h('button', { className: 'big', title: label, html: `${icon(registry.action(commandId).icon)}<span>${label}</span><i class="swatch"></i>`, onclick: () => colorMenu(el, c => app.run(commandId, c), options) });
+    const el = h('button', { className: 'big', title: label, html: `${icon(registry.action(commandId).icon)}<span>${label}</span><i class="swatch"></i>`, onclick: () => colorMenu(el, c => app.run(commandId, c), { ...(typeof options === 'function' ? options() : options), value: current() }) });
     return live(el, () => {
       el.querySelector('i').style.background = current();
       el.setAttribute('aria-pressed', editor.tool.t === 'paint' && editor.tool.kind === kind);
@@ -61,12 +69,12 @@ export function buildRibbon(app) {
   };
 
   /* =================== captions and page =================== */
-  const captionStyle = () => editor.selected('objects').find(o => o.type === 'text') || editor.text;
+  const caption = () => captionStyle(editor);
   const pageName = () => {
     const { w, h: tall } = editor.doc.page, near = (a, b) => Math.abs(a - b) < 1;
     return Object.keys(PAGES).find(k => { const [a, b] = PAGES[k]; return (near(a, w) && near(b, tall)) || (near(b, w) && near(a, tall)); }) || 'Custom';
   };
-  const setPage = (w, tall) => editor.change(doc => { doc.page = { w, h: tall }; });
+  const setPage = (w, tall) => editor.change(doc => { doc.page = { ...doc.page, w, h: tall }; });
   const isWide = () => editor.doc.page.w > editor.doc.page.h;
   function choosePage(name) {
     if (!PAGES[name]) return;
@@ -80,32 +88,31 @@ export function buildRibbon(app) {
   /* =================== the tabs =================== */
   const TABS = {
     Home: () => [
-      group('Clipboard', command('edit.paste', { look: 'big' }), stack(command('edit.cut'), command('edit.copy'))),
+      group('Clipboard', command('edit.paste', { look: 'big' }), h('div', { className: 'stack', style: '--rows:3' }, command('edit.cut'), command('edit.copy'), special('Copy as', 'copy-as', el => itemMenu(el, copyAsItems(app))))),
       group('Text', stack(
-        row(dropdown('Caption font', FONTS, () => captionStyle().font, v => setCaptionStyle(app, { font: v }), 124),
-          dropdown('Caption size', FONT_SIZES.map(String), () => String(Math.round(captionStyle().size)), v => setCaptionStyle(app, { size: +v }), 50)),
-        row(...[['Bold', 'bold'], ['Italic', 'italic'], ['Format as chemical formula', 'chem']].map(([label, key]) =>
-          special(label, key, () => setCaptionStyle(app, { [key]: !captionStyle()[key] }), { look: 'bare', active: () => captionStyle()[key] })),
-        ...['left', 'center', 'right'].map(a => special(`Align text ${a}`, a, () => setCaptionStyle(app, { align: a }), { look: 'bare', active: () => captionStyle().align === a }))))),
+        row(dropdown('Caption font', FONTS, () => caption().font, v => setCaptionStyle(app, { font: v }), 124),
+          dropdown('Caption size', FONT_SIZES.map(String), () => String(Math.round(caption().size)), v => setCaptionStyle(app, { size: +v }), 50),
+          ...['left', 'center', 'right'].map(a => special(`Align text ${a}`, a, () => setCaptionStyle(app, { align: a }), { look: 'bare', active: () => caption().align === a }))),
+        row(...['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula'].map(f => command('text.' + f, { look: 'bare' }))))),
       group('Colour',
-        colorButton('Colour', 'style.color', 'color', () => editor.color || '#000000'),
-        colorButton('Highlight', 'style.highlight', 'highlight', () => editor.brush.highlight, { none: 'No highlight', colors: SOFT }),
-        colorButton('Ring fill', 'style.ringFill', 'ring', () => editor.brush.ring, { none: 'No fill', colors: SOFT }),
-        stack(command('style.colorByElement'), command('style.outlineHighlights'))),
+        colorButton('Colour', 'style.color', 'color', () => selectionColor(editor) || editor.color || '#000000', { actions: inkActions(app) }),
+        colorButton('Highlight', 'style.highlight', 'highlight', () => editor.brush.highlight, () => ({ none: 'No highlight', colors: SOFT, actions: highlightActions(app) })),
+        colorButton('Fill', 'style.ringFill', 'ring', () => editor.brush.ring, { none: 'No fill', colors: SOFT })),
       group('Structure', command('structure.clean', { look: 'big' }), command('structure.check', { look: 'big' }), command('structure.formula', { look: 'big' })),
       group('Arrange',
         stack(command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.flipHorizontal'), command('arrange.flipVertical'), command('arrange.front'), command('arrange.back')),
+        stack(command('arrange.group'), command('arrange.ungroup')),
         special('Align', 'align', el => menu(el, ALIGNMENTS.map(([label, how]) => [label, () => app.run(`arrange.align ${how}`)])), { look: 'big' })),
       group('Select', stack(command('edit.selectAll'), command('edit.delete'))),
     ],
     Insert: () => [
-      group('Text', tool('text', 'big')),
+      group('Text', tool('text', 'big'), special('Symbol', 'symbol', el => symbolPanel(app, el), { look: 'big' })),
       group('Arrows', stack(...['forward', 'open', 'resonance', 'equilibrium', 'reversible', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
       group('Shapes', stack(...['shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'].map(k => tool(k)))),
       group('Brackets', ...['square', 'round', 'curly'].map(k => tool('bracket.' + k, 'big'))),
     ],
     Structure: () => [
-      group('Elements', chips(ELEMENT_CHIPS), special('All', 'periodic', el => periodicMenu(el, symbol => app.run(`atom.label ${symbol}`, { button: true })), { look: 'big' })),
+      group('Elements', chips(elementChips()), special('All', 'periodic', el => periodicMenu(el, symbol => app.run(`atom.label ${symbol}`, { button: true })), { look: 'big' })),
       group('Groups', chips(GROUP_CHIPS)),
       group('Abbreviations', command('abbreviation.library', { look: 'big', label: 'Browse' }), stack(command('abbreviation.expand', { label: 'Expand' }), command('abbreviation.contract', { label: 'Shorten' }))),
       group('Rings', stack(...['benzene', 'chair', '3', '4', '5', '6', '7', '8'].map(k => tool('ring.' + k)))),
@@ -122,7 +129,8 @@ export function buildRibbon(app) {
         labelled('Orientation', dropdown('Orientation', ['Portrait', 'Landscape'], () => isWide() ? 'Landscape' : 'Portrait', v => {
           const { w, h: tall } = editor.doc.page;
           if ((v === 'Landscape') !== isWide()) setPage(tall, w);
-        }, 110)))),
+        }, 110))),
+        stack(command('page.add'), command('page.delete'), live(h('span', { className: 'note-text' }), el => { el.textContent = `${editor.doc.page.count} page${editor.doc.page.count > 1 ? 's' : ''}`; }))),
       group('Labels', command('style.endCarbons', { look: 'big' })),
     ],
     View: () => [
@@ -167,8 +175,11 @@ export function buildRibbon(app) {
     $('#tabs [aria-selected=true]').focus();
     e.stopPropagation();
   });
+  // The text buttons act on the letters selected in an open text box, so a click must not take the cursor out of it.
+  $('#ribbon').addEventListener('mousedown', e => { if (editor.box?.restyle && e.target.closest('button')) e.preventDefault(); });
   show(tab);
   app.plugins.addEventListener('change', () => { if (tab === 'Plugins') show(tab); });
+  elementEvents.addEventListener('change', () => { if (tab === 'Structure') show(tab); });
   return { refresh };
 }
 
@@ -176,12 +187,4 @@ export function buildRibbon(app) {
 export function isCurrentTool({ editor, registry }, button) {
   const wanted = registry.toolOf(button, editor), keys = Object.keys(wanted);
   return keys.length === Object.keys(editor.tool).length && keys.every(k => wanted[k] === editor.tool[k]);
-}
-
-/** Change the style of the selected captions, and of the next ones. */
-export function setCaptionStyle({ editor, ui }, style) {
-  Object.assign(editor.text, style);
-  const ids = editor.selected('objects').filter(o => o.type === 'text').map(o => o.id);
-  if (ids.length) editor.change(doc => ids.forEach(id => Object.assign(doc.objects[id], style)));
-  ui.refresh();
 }

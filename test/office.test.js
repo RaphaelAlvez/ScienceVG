@@ -72,6 +72,6 @@ test('Word files: finds the drawings, in order, once each', async () => {
   ]));
   assert.deepEqual(drawings.map(d => Object.values(d.objects)[0].text), ['one', 'two']);
   assert.deepEqual(notes, ['1 other SVG picture was left out']);
-  await assert.rejects(office.read(zip([['word/document.xml', '<w/>']])), /no pictures/);
+  await assert.rejects(office.read(zip([['word/document.xml', '<w/>']])), /no ChemDraw drawings/);
   await assert.rejects(office.read(new TextEncoder().encode('this is not a zip archive at all')), /damaged/);
 });

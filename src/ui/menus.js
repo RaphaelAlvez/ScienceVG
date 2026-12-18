@@ -1,6 +1,7 @@
 // Pop-up menus: under a button, beside a tool, or where the mouse was right-clicked.
 import { esc } from '../core/render.js';
-import { ELEMENTS, ELEMENT_LIST } from '../core/chem.js';
+import { ELEMENTS, ELEMENT_LIST, colorOfElement } from '../core/chem.js';
+import { elementChips, toggleChip, chooseElementColor } from '../app/elements.js';
 import { h, prettyKeys } from './dom.js';
 import { icon } from './icons.js';
 
@@ -27,12 +28,17 @@ function place(el, x, y, left = innerWidth - 6) {
 
 /** Content under a button, or at a point { x, y } of the window. */
 export function popup(anchor, ...content) {
+  panel(anchor, content);
+  open.querySelector('button')?.focus({ preventScroll: true });
+}
+/** Like popup, but the focus stays where it is, for example in the text being typed. */
+export function panel(anchor, content, className = '') {
   closeMenu();
-  open = h('div', { className: 'menu' }, ...content);
+  open = h('div', { className: 'menu ' + className }, ...content);
   document.body.append(open);
   const a = anchor.getBoundingClientRect?.() || { left: anchor.x, bottom: anchor.y };
   place(open, a.left, a.bottom + 3);
-  open.querySelector('button')?.focus({ preventScroll: true });
+  return open;
 }
 
 /** items: [[label, run], ...] */
@@ -127,26 +133,79 @@ export const INK = ['#000000', '#5b6668', '#a3adaf', '#c0392b', '#d9480f', '#b77
 // Soft colours for areas behind the drawing, where the black lines must stay readable.
 export const SOFT = ['#ffd43b', '#ffa94d', '#ff8787', '#f783ac', '#da77f2', '#9775fa', '#748ffc', '#74c0fc', '#66d9e8', '#63e6be', '#8ce99a', '#ced4da'];
 
-/** A table of colours. `none` is the label of the button that clears the colour; leave it out if there is none. */
-export function colorPanel(choose, { none, colors = INK } = {}) {
+/** The colours used in the open drawing; main.js tells where to find them. */
+let usedColors = () => [];
+export const setUsedColors = find => { usedColors = find; };
+/** Opacity in percent for the colours chosen next. Remembered between menus. */
+let opacity = 100;
+/** A colour with the opacity added as two more hex digits: #rrggbbaa. Fully opaque colours keep six digits. */
+export const withOpacity = (c, percent) => percent >= 100 ? c.slice(0, 7) : c.slice(0, 7) + Math.round(percent * 2.55).toString(16).padStart(2, '0');
+const opacityOf = c => /^#[0-9a-f]{8}$/i.test(c || '') ? Math.round(parseInt(c.slice(7), 16) / 2.55) : 100;
+const swatch = (c, choose) => h('button', { style: `--c:${c}`, title: c, ariaLabel: 'Colour ' + c, onclick: () => choose(c) });
+
+/**
+ * A table of colours. `none` is the label of the button that clears the colour; leave it out if there is none. `actions`: [{ label, icon, checked, run }].
+ * `value` is the current colour: moving the opacity slider applies it again with the new opacity.
+ */
+export function colorPanel(choose, { none, colors = INK, actions = [], value = null } = {}) {
+  if (value) opacity = opacityOf(value);
+  const pick = c => choose(withOpacity(c, opacity)), used = usedColors().filter(c => !colors.includes(c.slice(0, 7)) || c.length > 7).slice(0, 18);
+  const shown = h('span', { textContent: opacity + '%' });
   return h('div', {},
-    h('div', { className: 'sw' }, ...colors.map(c => h('button', { style: `background:${c}`, title: c, ariaLabel: 'Colour ' + c, onclick: () => choose(c) }))),
+    h('div', { className: 'sw' }, ...colors.map(c => swatch(c, pick))),
+    used.length ? h('div', { className: 'sw-title', textContent: 'In this drawing' }) : null,
+    used.length ? h('div', { className: 'sw' }, ...used.map(c => swatch(c, choose))) : null,
     none ? h('button', { className: 'wide', textContent: none, onclick: () => choose(null) }) : null,
-    h('label', {}, 'More colours', h('input', { type: 'color', onchange: e => choose(e.target.value) })));
+    h('label', {}, 'More colours', h('input', { type: 'color', value: value ? value.slice(0, 7) : '#000000', onchange: e => pick(e.target.value) })),
+    h('label', { className: 'opacity', title: 'Lower it to see through the colour' }, 'Opacity',
+      h('input', { type: 'range', min: 10, max: 100, step: 5, value: opacity, oninput: e => { opacity = +e.target.value; shown.textContent = opacity + '%'; }, onchange: () => { if (value) pick(value); } }), shown),
+    ...(actions.length ? [h('hr')] : []),
+    ...actions.map(a => h('button', { className: 'wide', ...(a.checked === undefined ? {} : { ariaPressed: String(a.checked) }), html: `${icon(a.icon)}<span>${esc(a.label)}</span><span class="tick">${a.checked ? '✓' : ''}</span>`, onclick: a.run })));
 }
-export function colorMenu(anchor, choose, options) { popup(anchor, colorPanel(c => { closeMenu(); choose(c); }, options)); }
+export function colorMenu(anchor, choose, options = {}) {
+  const actions = options.actions?.map(a => ({ ...a, run: () => { closeMenu(); a.run(); } }));
+  popup(anchor, colorPanel(c => { closeMenu(); choose(c); }, { ...options, actions }));
+}
+/** What the colour and highlight menus offer besides colours. */
+export const inkActions = app => [{ label: 'Colour by element', icon: 'element', run: () => app.run('style.colorByElement') }];
+export const highlightActions = app => [{ label: 'Draw as outline', icon: 'outline', checked: app.registry.action('style.outlineHighlights').active(app), run: () => app.run('style.outlineHighlights') }];
 
 /* =================== periodic table =================== */
-const COMMON = new Set(['H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Br', 'I']);
 /** [first atomic number, last, row, column of the first]. Lanthanides and actinides sit in two rows below. */
 const BLOCKS = [[1, 1, 1, 1], [2, 2, 1, 18], [3, 4, 2, 1], [5, 10, 2, 13], [11, 12, 3, 1], [13, 18, 3, 13], [19, 36, 4, 1], [37, 54, 5, 1], [55, 56, 6, 1], [57, 70, 8, 3], [71, 86, 6, 3], [87, 88, 7, 1], [89, 102, 9, 3], [103, 118, 7, 3]];
 
+/**
+ * The periodic table. A click chooses an element. A right-click puts it on the Elements buttons or takes it off,
+ * and sets the colour it gets from "Colour by element"; the colour mark under each symbol shows that colour.
+ */
 export function periodicMenu(anchor, choose) {
-  popup(anchor, h('div', { className: 'ptable' }, ...ELEMENT_LIST.map(symbol => {
+  const chips = new Set(elementChips()), buttons = {};
+  // Right-clicking an element shows its settings in the empty space at the top of the table, which stays open.
+  const detail = h('div', { className: 'pdetail' }, h('p', { className: 'note-text', textContent: 'Click an element to use it. Right-click one to put it on the Elements buttons or change its colour.' }));
+  const mark = symbol => {
+    const b = buttons[symbol], color = colorOfElement(symbol);
+    b.className = chips.has(symbol) ? 'common' : '';
+    b.style.boxShadow = color ? `inset 0 -3px ${color}` : '';
+  };
+  const settings = symbol => {
+    const color = colorOfElement(symbol), set = c => { chooseElementColor(symbol, c); mark(symbol); settings(symbol); };
+    for (const b of Object.values(buttons)) b.classList.toggle('picked', b === buttons[symbol]);
+    detail.replaceChildren(
+      h('b', { textContent: `${symbol} · ${ELEMENTS[symbol].z} · ${ELEMENTS[symbol].mass}` }),
+      h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: chips.has(symbol), onchange: e => { toggleChip(symbol); e.target.checked ? chips.add(symbol) : chips.delete(symbol); mark(symbol); } }), 'On the Elements buttons'),
+      h('div', { className: 'sw' }, ...INK.map(c => h('button', { style: `background:${c}`, title: c, ariaLabel: 'Colour ' + c, ariaPressed: String(c === color), onclick: () => set(c === '#000000' ? null : c) }))),
+      h('div', { className: 'row' },
+        h('label', {}, 'More colours', h('input', { type: 'color', value: color || '#000000', onchange: e => set(e.target.value) })),
+        h('button', { className: 'wide', textContent: 'Usual colour', onclick: () => set(undefined) })));
+  };
+  popup(anchor, h('div', { className: 'ptable' }, detail, ...ELEMENT_LIST.map(symbol => {
     const { z, mass } = ELEMENTS[symbol], [first, , row, column] = BLOCKS.find(([a, b]) => z >= a && z <= b);
-    return h('button', {
-      textContent: symbol, title: `${symbol} · ${z} · ${mass}`, className: COMMON.has(symbol) ? 'common' : '',
+    buttons[symbol] = h('button', {
+      textContent: symbol, title: `${symbol} · ${z} · ${mass}\nRight-click for its button and colour`,
       style: `grid-area:${row}/${column + z - first}`, onclick: () => { closeMenu(); choose(symbol); },
+      oncontextmenu(e) { e.preventDefault(); settings(symbol); },
     });
+    mark(symbol);
+    return buttons[symbol];
   })));
 }
