@@ -348,6 +348,7 @@ export function kekulize(doc) {
   // Can this atom still take part in a double bond?
   const free = id => {
     const a = doc.atoms[id];
+    if (['N', 'P', 'As', 'B'].includes(a.el) && !a.charge && adj[id].length > 2) return false; // all its bonds are in use, as at N-methyl
     return !adj[id].some(n => n.b.order > 1) && !(a.h > 0 && a.el !== 'C') && !(['O', 'S', 'Se'].includes(a.el) && !a.charge);
   };
   // Find a partner for this atom, moving earlier pairs along if needed.

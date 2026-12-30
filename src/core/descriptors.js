@@ -51,6 +51,10 @@ const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
 function chirality(doc, c, order, links) {
   if (!links.some(l => l.b.a === c.id && (l.b.type === 'wedge' || l.b.type === 'hash'))) return '';
   if (order.length !== 4 || links.some(l => orderOf(l.b) !== 1)) return '';
+  return handedness(c, order, links);
+}
+/** Which way round the four neighbours of an atom go as drawn: '@', '@@', or '' when the drawing does not say. 'H' may also be a lone pair. */
+export function handedness(c, order, links) {
   const v = {};
   for (const l of links) v[l.o.id] = direction(c, l.o, l.b);
   if (order.includes('H')) { // the hydrogen points away from the others

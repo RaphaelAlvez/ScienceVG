@@ -53,7 +53,7 @@ An installed plugin must be a single file and cannot use relative `import`s. Use
 | `app.run(action)` | Run any command, such as `app.run('structure.clean')`. |
 | `app.editor` | The canvas. See below. |
 | `app.ui` | `toast(text)`, `confirm(title, text, buttons)`, `ask({ title, text, fields, action })`. For a window of your own: `h(tag, props, ...children)` makes an element, `field(label, control)` a labelled row, and `openDialog(dialog)` shows a `<dialog>` in the program's style. |
-| `app.core` | The chemistry and drawing functions: `model`, `edit`, `arrow`, `caption`, `path`, `chem`, `render`, `smiles`, `abbreviations`, `svg`. |
+| `app.core` | The chemistry and drawing functions: `model`, `edit`, `arrow`, `caption`, `path`, `chem`, `render`, `smiles`, `stereo`, `abbreviations`, `svg`. |
 
 The parts of `app.editor` you will use most:
 

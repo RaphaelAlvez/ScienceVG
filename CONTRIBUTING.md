@@ -16,6 +16,7 @@ src/core/          chemistry and drawing, without any user interface
   chem.js            elements, labels, formulas, masses and element colours
   caption.js         the text of captions, with marks for bold, subscript and so on
   smiles.js          reading and writing SMILES
+  stereo.js          drawing the stereo marks of a SMILES as wedges and E/Z double bonds
   abbreviations.js   expanding and shortening labels
   render.js          document to SVG markup
   svgfile.js         saving and opening SVG files, making PNG files
@@ -32,6 +33,8 @@ src/ui/            the window: ribbon, palette, panes, dialogs
   context-menu.js    what the right-click menus contain
   palette.js         the drawing bar, and which tools share a button
 src/generated/     made by the build; do not edit
+
+mcp/               lets an AI assistant draw with ScienceVG; not part of the website
 
 test/              run with npm test
 build.mjs          makes ScienceVG.html

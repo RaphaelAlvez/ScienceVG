@@ -1,40 +1,57 @@
 // SMILES: a compact text notation for molecules, used by the abbreviations/ folder.
 // Example: "*C(=O)OC(C)(C)C" is Boc, where * marks where it attaches to the rest of the molecule.
 // Supported: elements, [brackets], charges, branches, rings and lowercase aromatic atoms.
-// Not supported: stereochemistry (marks are ignored) and several molecules in one string.
+// Stereo marks and atom numbers ([CH3:1]) are read but not acted on here; stereo.js turns the marks into wedges.
+// Not supported: several molecules in one string.
 import { ELEMENTS, implicitH, add } from './chem.js';
 
 const BOND_ORDER = { '-': 1, '=': 2, '#': 3, ':': 1.5, '/': 1, '\\': 1 };
-const BRACKET = /^\[(\d*)([A-Z][a-z]?|[cnops]|\*)@{0,2}(?:H(\d*))?([+-]\d*|\++|-+)?\]/;
+const BRACKET = /^\[(\d*)([A-Z][a-z]?|[cnops]|\*)(@{0,2})(?:H(\d*))?([+-]\d*|\++|-+)?(?::(\d+))?\]/;
 const ORGANIC = /^(Cl|Br|[BCNOPSFI]|[cnops]|\*)/; // atoms that may be written without brackets
 
 /**
  * Read a SMILES string into a plain graph:
  *   atoms: [{ el, charge, isotope, h, aromatic }]   h is null when hydrogens are implied
  *   bonds: [{ a, b, order }]                        a and b are positions in `atoms`; order 1.5 is aromatic
+ * Only where the text has them: atom.map is the number after a colon, atom.chiral is '@' or '@@' with atom.near the
+ * neighbours in the order they are written ('H' for its hydrogen), and bond.mark is '/' or '\\', read from a to b.
  */
 export function parseSmiles(text) {
   const atoms = [], bonds = [], branches = [], openRings = {};
-  let previous = null, order = null, i = 0;
+  let previous = null, order = null, mark = null, i = 0;
   const fail = why => { throw new Error(`Cannot read the SMILES "${text}": ${why}.`); };
-  const join = (a, b, given) => {
+  const near = []; // for each atom its neighbours as written; a ring bond is a { to } filled in when the ring closes
+  const join = (a, b, given, sign) => {
     const aromatic = atoms[a].aromatic && atoms[b].aromatic;
-    bonds.push({ a, b, order: given ?? (aromatic ? 1.5 : 1) });
+    bonds.push({ a, b, order: given ?? (aromatic ? 1.5 : 1), ...(sign && { mark: sign }) });
   };
   const addAtom = (symbol, extra = {}) => {
     const aromatic = /^[a-z]/.test(symbol), el = aromatic ? symbol.toUpperCase() : symbol;
     if (el !== '*' && !ELEMENTS[el]) fail(`unknown element ${el}`);
     atoms.push({ el, charge: 0, isotope: 0, h: null, aromatic, ...extra });
-    if (previous !== null) join(previous, atoms.length - 1, order);
+    near.push([]);
+    if (previous !== null) {
+      join(previous, atoms.length - 1, order, mark);
+      near[previous].push({ to: atoms.length - 1 });
+      near.at(-1).push({ to: previous });
+    }
+    if (extra.h) near.at(-1).push({ to: 'H' });
     previous = atoms.length - 1;
-    order = null;
+    order = mark = null;
   };
   const ringMark = label => {
     const open = openRings[label];
     if (previous === null) fail('a ring number has no atom');
-    if (open) { join(open.atom, previous, order ?? open.order); delete openRings[label]; }
-    else openRings[label] = { atom: previous, order };
-    order = null;
+    if (open) {
+      join(open.atom, previous, order ?? open.order, open.mark || (mark && (mark === '/' ? '\\' : '/'))); // the mark at the closing end points back
+      open.place.to = previous;
+      near[previous].push({ to: open.atom });
+      delete openRings[label];
+    } else {
+      openRings[label] = { atom: previous, order, mark, place: { to: null } };
+      near[previous].push(openRings[label].place);
+    }
+    order = mark = null;
   };
 
   while (i < text.length) {
@@ -42,12 +59,12 @@ export function parseSmiles(text) {
     let m;
     if (c === '(') { branches.push(previous); i++; }
     else if (c === ')') { if (!branches.length) fail('unbalanced brackets'); previous = branches.pop(); i++; }
-    else if (c in BOND_ORDER) { order = BOND_ORDER[c]; i++; }
+    else if (c in BOND_ORDER) { order = BOND_ORDER[c]; mark = c === '/' || c === '\\' ? c : null; i++; }
     else if ((m = rest.match(/^%(\d\d)/)) || (m = rest.match(/^(\d)/))) { ringMark(m[1]); i += m[0].length; }
     else if ((m = rest.match(BRACKET))) {
-      const [all, isotope, symbol, h, sign = ''] = m;
+      const [all, isotope, symbol, chiral, h, sign = '', map] = m;
       const size = /\d/.test(sign) ? +sign.slice(1) : sign.length;
-      addAtom(symbol, { isotope: +isotope || 0, h: h === undefined ? 0 : +(h || 1), charge: sign[0] === '-' ? -size : size });
+      addAtom(symbol, { isotope: +isotope || 0, h: h === undefined ? 0 : +(h || 1), charge: sign[0] === '-' ? -size : size, ...(chiral && { chiral }), ...(map && { map: +map }) });
       i += all.length;
     }
     else if ((m = rest.match(ORGANIC))) { addAtom(m[0]); i += m[0].length; }
@@ -56,6 +73,7 @@ export function parseSmiles(text) {
   if (branches.length) fail('unbalanced brackets');
   if (Object.keys(openRings).length) fail('a ring is not closed');
   if (!atoms.length) fail('it is empty');
+  atoms.forEach((a, k) => { if (a.chiral) a.near = near[k].map(n => n.to); });
   return { atoms, bonds };
 }
 

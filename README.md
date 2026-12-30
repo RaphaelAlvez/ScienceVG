@@ -59,7 +59,7 @@ Tested with Word for Windows and Chrome/Edge.
 | an abbreviation | [`abbreviations/`](abbreviations/README.md) |
 | a keyboard shortcut | [`shortcuts.js`](shortcuts.js) |
 
-The build finds new files in these folders by itself. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the rest of the code is organised.
+The build finds new files in these folders by itself. An AI assistant can draw with ScienceVG too: see [`mcp/`](mcp/README.md). [CONTRIBUTING.md](CONTRIBUTING.md) explains how the rest of the code is organised.
 
 ## The file format
 

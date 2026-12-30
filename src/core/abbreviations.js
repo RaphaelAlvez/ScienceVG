@@ -168,8 +168,8 @@ function layout({ atoms, bonds, root }, start, heading, L, firstTurn) {
     const arrived = near[i].find(n => spots[n.i]), straight = kids.length === 1 && (kids[0].order === 3 || arrived?.order === 3 || (kids[0].order === 2 && arrived?.order === 2));
     const base = onRing ? outward() : angle;
     const side = k => systems.some(s => s.atoms.has(kids[k]?.i)) ? 110 : 90; // rings need a little more room
-    const fan = onRing ? (kids.length === 1 ? [0] : [35, -35]) : straight ? [0] : { 1: [60 * turn], 2: [60 * turn, -60 * turn], 3: [0, side(1), -side(2)] }[kids.length];
-    if (!fan) throw new Error('An atom in this fragment has too many branches to draw.');
+    const fan = onRing ? (kids.length === 1 ? [0] : [35, -35]) : straight ? [0] : { 1: [60 * turn], 2: [60 * turn, -60 * turn], 3: [0, side(1), -side(2)] }[kids.length]
+      || kids.map((_, k) => (k + 1) * 360 / (kids.length + 1) - 180); // PF6 and the like: spread evenly
     kids.forEach((n, k) => { spots[n.i] = step(spots[i], base + fan[k] * DEG); });
     kids.forEach((n, k) => grow(n.i, base + fan[k] * DEG, fan[k] ? -Math.sign(fan[k]) : 1));
   };
