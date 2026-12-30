@@ -73,11 +73,9 @@ The editable drawing is stored as JSON inside `<metadata>`, under the namespace 
 
 ## Limits
 
-- Orbitals, tables and spectra in ChemDraw files are left out. The program lists what it left out when you open a file.
+- Tables and spectra in CDX files are left out, and the orbitals in them are not read back yet. The program lists what it left out when you open a file.
 - Changes made to the picture in another program are currently not read back, because ScienceVG always redraws from the JSON.
 
 ## Licence
 
 ScienceVG is in the public domain under [CC0 1.0](LICENSE). You can use, change, share and sell it for any purpose, without asking and without giving credit.
-
-ChemDraw is a trademark of Revvity. ScienceVG is an independent project and is not connected to or endorsed by Revvity.

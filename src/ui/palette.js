@@ -10,7 +10,7 @@ import { isCurrentTool } from './ribbon.js';
 const group = (name, ...ids) => ({ name, ids });
 
 const ROWS = [
-  ['select', 'lasso', 'text', 'erase', 'homolysis'],
+  [group('Select', 'select', 'lasso'), group('Eraser', 'erase', 'erase.box', 'erase.free'), 'text', 'homolysis'],
   ['bond.single', 'bond.double', 'bond.triple', 'bond.dash', 'bond.dot', 'bond.wedge', 'bond.hash', 'bond.bold', 'bond.hollow', 'bond.wavy', 'bond.dative'],
   ['chain', 'ring.benzene', 'ring.3', 'ring.4', 'ring.5', 'ring.6', 'ring.7', 'ring.chair'],
   [
@@ -18,6 +18,7 @@ const ROWS = [
     group('Charges and electrons', 'charge.plus', 'charge.minus', 'charge.circledPlus', 'charge.circledMinus', 'electrons.radical', 'electrons.lone', 'partial.plus', 'partial.minus'),
     group('Brackets', 'bracket.square', 'bracket.round', 'bracket.curly', 'bracket.round-left', 'bracket.round-right', 'bracket.square-left', 'bracket.square-right'),
     group('Shapes', 'shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'),
+    group('Orbitals', 'orbital.p', 'orbital.sp3', 'orbital.lobe', 'orbital.s', 'orbital.d', 'orbital.dz2'),
   ],
 ];
 const LAST_USED = 'sciencevg.palette'; // the last tool of each group, kept in this browser

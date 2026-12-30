@@ -69,7 +69,7 @@ test('rings, fills and highlights', () => {
 
 test('a bond drawn over another leaves a gap in it', async () => {
   const { crossings } = await import('../src/core/render.js');
-  const { toCDXML } = await import('../importers/chemdraw/write.js');
+  const { toCDXML } = await import('../importers/cdx/write.js');
   const d = newDoc(), a = addAtom(d, 0, 0), b = addAtom(d, 0, 20), under = addBond(d, a.id, b.id, { order: 2 });
   const top = addBond(d, addAtom(d, -10, 10).id, addAtom(d, 10, 10).id);
   assert.deepEqual([...crossings(d)].map(([k, v]) => [k, v.map(q => q.id)]), [[under.id, [top.id]]]);

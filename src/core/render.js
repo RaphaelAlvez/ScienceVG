@@ -4,6 +4,7 @@ import { parseLabel, orientUnits, hillText } from './chem.js';
 import { pathPoints, samplePath } from './path.js';
 import { arrowCurve, arrowPath, arrowPoints, arrowKind } from './arrow.js';
 import { textRuns } from './caption.js';
+import { tableGrid, partAt, lookAt } from './table.js';
 export { textRuns }; // older code and plugins look for it here
 import { imageData, imageURL } from './images.js';
 import { adjacency, components, hCount, shortestPath, analyse, ringClosed } from './model.js';
@@ -39,15 +40,11 @@ export function labelVisible(doc, a, nbrs) {
 }
 
 /**
- * Carbons that a corner cannot show (GR-2.1.2): the middle of C=C=C or O=C=O, where the bonds run straight on,
- * and the two carbons of ethane drawn as one bond.
+ * Carbons that a corner cannot show (GR-2.1.2): the middle of C=C=C or O=C=O, where the bonds run straight on.
+ * The two carbons of ethane are left to the "End carbons" setting, which draws them or not as asked.
  */
 export function mustShowC(doc, a, nbrs) {
   if (a.el !== 'C' || a.label || a.show === 'hide') return false;
-  if (nbrs.length === 1) {
-    const o = nbrs[0].o;
-    return o.el === 'C' && !o.label && !o.centre && nbrs[0].b.order === 1 && Object.values(doc.bonds).filter(b => b.a === o.id || b.b === o.id).length === 1;
-  }
   if (nbrs.length !== 2) return false;
   const [p, q] = nbrs, u = [p.o.x - a.x, p.o.y - a.y], v = [q.o.x - a.x, q.o.y - a.y];
   const straight = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1) < -0.985;
@@ -457,12 +454,18 @@ export function markAt(doc, p, reach, adj = adjacency(doc)) {
   }
   return null;
 }
-/** Where each dot, lone pair or charge sits around an atom: [{ it, x, y, angle }]. */
+/** A spot kept as an angle: its direction in radians, or null when it is free or unset. */
+export const spotAngle = s => Number.isFinite(s) ? s * Math.PI / 180 : null;
+/** A spot placed freely: its offset { x, y } from the atom, or null. */
+export const freeSpot = s => s && Number.isFinite(s.x) && Number.isFinite(s.y) ? s : null;
+
+/** Where each dot, lone pair or charge sits around an atom: [{ it, x, y, angle, free }]. */
 export function markSpots(doc, a, nbrs, label) {
   const st = doc.style, out = [], r = st.fontSize * 0.085;
   const items = markItems(a, label);
   if (!items.length) return out;
-  const taken = markTaken(a, nbrs, label), fixed = items.map((_, i) => Number.isFinite(a.spots?.[i]) ? a.spots[i] * Math.PI / 180 : null);
+  const taken = markTaken(a, nbrs, label), fixed = items.map((_, i) => spotAngle(a.spots?.[i]));
+  const free = items.map((_, i) => freeSpot(a.spots?.[i]));
   taken.push(...fixed.filter(t => t !== null));
   for (const [i, it] of items.entries()) {
     let best = fixed[i] ?? -Math.PI / 2, score = fixed[i] !== null ? Infinity : -1;
@@ -478,7 +481,8 @@ export function markSpots(doc, a, nbrs, label) {
     if (fixed[i] === null) taken.push(best);
     const u = { x: Math.cos(best), y: Math.sin(best) };
     const d = (label ? exitLabel(label, a, u, 0, 1e3) : 0) + (it !== 'q' ? r * 2.4 : st.fontSize * (a.circled ? (label ? 0.36 : 0.5) : 0.42)), x = a.x + u.x * d, y = a.y + u.y * d;
-    if (it === 'q' && a.qAt) out.push({ it, x: a.x + a.qAt.x, y: a.y + a.qAt.y, angle: 0 }); // a charge put somewhere by hand
+    const put = free[i] || (it === 'q' && a.qAt); // put somewhere by hand (a.qAt: how older drawings hold a charge)
+    if (put) out.push({ it, x: a.x + put.x, y: a.y + put.y, angle: 0, free: true });
     else out.push({ it, x, y, angle: best + Math.PI / 2 });
   }
   return out;
@@ -488,7 +492,7 @@ export function markSpots(doc, a, nbrs, label) {
 /** Where the wavy line of an attachment point goes: across the bond, through the atom. Null if it has no bond. */
 export function attachLine(doc, a, nbrs) {
   if (!a.attach || !nbrs.length) return null;
-  const o = nbrs[0].o, dx = o.x - a.x, dy = o.y - a.y, l = Math.hypot(dx, dy) || 1, half = doc.style.bondLength * 0.45;
+  const o = nbrs[0].o, dx = o.x - a.x, dy = o.y - a.y, l = Math.hypot(dx, dy) || 1, half = doc.style.bondLength * 0.3;
   return { x1: a.x - dy / l * half, y1: a.y + dx / l * half, x2: a.x + dy / l * half, y2: a.y - dx / l * half, ux: dx / l, uy: dy / l };
 }
 function attachMarkup(doc, a, nbrs) {
@@ -594,6 +598,79 @@ export function layoutText(o) {
   return { w: o.width || Math.max(o.size * 0.4, ...lines.map(l => l.w)), h: lh * lines.length, lh, lines };
 }
 
+/**
+ * A table: its rules, then its cells. The heading rows are bold. Cell text is written the way a caption is, so
+ * with `chem` on the digits of a formula come out small, and it is clipped to its cell rather than running over.
+ */
+function tableMarkup(o, c) {
+  const { xs, ys } = tableGrid(o), ink = c || '#000000', right = xs[xs.length - 1], foot = ys[ys.length - 1];
+  const rule = (x1, y1, x2, y2, heavy) => `<path d="M${n2(x1)} ${n2(y1)}L${n2(x2)} ${n2(y2)}" stroke-width="${n2(o.w * (heavy ? 1.6 : 1))}"/>`;
+  // shading goes under everything: the heading rows, then every other body row, then whatever single cells ask for
+  let wash = '';
+  const patch = (x1, y1, x2, y2, fill) => `<rect x="${n2(x1)}" y="${n2(y1)}" width="${n2(x2 - x1)}" height="${n2(y2 - y1)}" fill="${esc(fill)}"/>`;
+  if (o.headFill && o.head) wash += patch(xs[0], ys[0], right, ys[o.head], o.headFill);
+  if (o.band) for (let r = o.head; r < o.rows.length; r++) if ((r - o.head) % 2 === 1) wash += patch(xs[0], ys[r], right, ys[r + 1], '#f1f4f6');
+  o.rows.forEach((_, r) => o.cols.forEach((__, k) => {
+    const fill = lookAt(o, r, k).fill;
+    if (fill) wash += patch(xs[k], ys[r], xs[k + 1], ys[r + 1], fill);
+  }));
+  let lines = '';
+  if (o.rules === 'grid') {
+    for (const y of ys) lines += rule(xs[0], y, right, y);
+    for (const x of xs) lines += rule(x, ys[0], x, foot);
+  } else if (o.rules === 'rows') {
+    for (const y of ys) lines += rule(xs[0], y, right, y);
+  } else if (o.rules === 'book') { // above the headings, under them, and under the last row
+    lines += rule(xs[0], ys[0], right, ys[0], true);
+    if (o.head) lines += rule(xs[0], ys[o.head], right, ys[o.head]);
+    lines += rule(xs[0], foot, right, foot, true);
+  }
+  // lines a single cell asks for, over whatever the table's own style draws
+  o.rows.forEach((_, r) => o.cols.forEach((__, k) => {
+    const { edges, heavy } = lookAt(o, r, k);
+    if (!edges) return;
+    const [x1, y1, x2, y2] = [xs[k], ys[r], xs[k + 1], ys[r + 1]];
+    if (edges.includes('t')) lines += rule(x1, y1, x2, y1, heavy);
+    if (edges.includes('r')) lines += rule(x2, y1, x2, y2, heavy);
+    if (edges.includes('b')) lines += rule(x1, y2, x2, y2, heavy);
+    if (edges.includes('l')) lines += rule(x1, y1, x1, y2, heavy);
+  }));
+  let body = '';
+  o.rows.forEach((_, r) => o.cols.forEach((__, k) => {
+    const part = partAt(o, r, k);
+    if (!part) return;
+    const b = bounds(part);
+    if (!Number.isFinite(b[0])) return;
+    const w = Math.max(b[2] - b[0], 1), hgt = Math.max(b[3] - b[1], 1);
+    const room = xs[k + 1] - xs[k] - o.pad * 2, high = ys[r + 1] - ys[r] - o.pad * 2;
+    const by = Math.min(room / w, high / hgt, 1);
+    const x = (xs[k] + xs[k + 1]) / 2 - (b[0] + b[2]) / 2 * by, y = (ys[r] + ys[r + 1]) / 2 - (b[1] + b[3]) / 2 * by;
+    body += `<g transform="translate(${n2(x)} ${n2(y)}) scale(${n2(by)})" stroke-width="${n2(part.style.lineWidth)}">${renderDoc(part)}</g>`;
+  }));
+  o.cells.forEach((row, r) => row.forEach((text, k) => {
+    if (!text || partAt(o, r, k)) return;
+    const own = lookAt(o, r, k);
+    const bold = own.bold ?? r < o.head, italic = !!own.italic, align = own.align || o.align[k] || 'left';
+    const line = own.underline && own.strike ? 'underline line-through' : own.underline ? 'underline' : own.strike ? 'line-through' : '';
+    const runs = textRuns(text, o.chem).map(q => ({ ...q, size: q.k ? o.size * 0.72 : o.size }));
+    const width = runs.reduce((s, q) => s + textWidth(q.t, q.size, o.font, bold || q.b, q.i || italic), 0);
+    const room = xs[k + 1] - xs[k] - o.pad * 2;
+    let x = align === 'right' ? xs[k + 1] - o.pad - Math.min(width, room)
+      : align === 'center' ? (xs[k] + xs[k + 1]) / 2 - Math.min(width, room) / 2 : xs[k] + o.pad;
+    const y = ys[r] + (ys[r + 1] - ys[r] + o.size * 0.72) / 2;
+    let spans = '';
+    for (const q of runs) {
+      const look = (bold || q.b ? ' font-weight="bold"' : '') + (q.i || italic ? ' font-style="italic"' : '');
+      spans += `<tspan x="${n2(x)}" y="${n2(y + (q.k === 'sub' ? o.size * 0.2 : q.k === 'sup' ? -o.size * 0.36 : 0))}"${q.k ? ` font-size="${n2(q.size)}"` : ''}${look}>${esc(q.t)}</tspan>`;
+      x += textWidth(q.t, q.size, o.font, bold || q.b, q.i || italic);
+    }
+    body += `<text class="cell" data-row="${r}" data-col="${k}"${own.color ? ` fill="${esc(own.color)}"` : ''}${line ? ` text-decoration="${line}"` : ''} xml:space="preserve">${spans}</text>`;
+  }));
+  // the rules are stroked, the text only filled: a stroke on the letters would make the whole table look bold
+  return `<g id="${o.id}" class="table" font-family="${esc(o.font)}, Arial, sans-serif" font-size="${n2(o.size)}" fill="${esc(ink)}">`
+    + wash + `<g stroke="${esc(ink)}" fill="none" stroke-linecap="square">${lines}</g>${body}</g>`;
+}
+
 /** Break runs into lines that fit the width: between words, or inside a word that is too long by itself. */
 function wrap(runs, width, measure) {
   const all = runs.map(measure);
@@ -689,6 +766,7 @@ function pathMarkup(o) {
 /** Markup for a caption, arrow, shape, picture or bracket. */
 function objectMarkup(doc, o, embed) {
   const c = o.color;
+  if (o.type === 'table') return tableMarkup(o, c);
   if (o.type === 'text') {
     const m = layoutText(o), x0 = textLeft(o, m.w);
     let body = '';
@@ -715,6 +793,7 @@ function objectMarkup(doc, o, embed) {
     return `<g id="${o.id}" class="bracket">${paint({ d: bracketPath(o), w: o.w, join: true }, c)}${t('sub')}${t('sup')}</g>`;
   }
   const x = Math.min(o.x1, o.x2), y = Math.min(o.y1, o.y2), w = Math.abs(o.x2 - o.x1), h = Math.abs(o.y2 - o.y1);
+  if (o.kind?.startsWith('orb-')) return orbitalMarkup(o, c, x, y, w, h);
   if (o.kind === 'path') return pathMarkup(o);
   if (o.kind === 'image') {
     const href = embed ? imageData(o.img) : imageURL(o.img),
@@ -725,7 +804,36 @@ function objectMarkup(doc, o, embed) {
   }
   const look = `id="${o.id}" class="shape" fill="${esc(o.fill || 'none')}" stroke="${esc(c || '#000000')}" stroke-width="${n2(o.w)}"${o.dash ? ` stroke-dasharray="${n2(o.w * 5)} ${n2(o.w * 4)}"` : ''}`;
   if (o.kind === 'ellipse') return `<ellipse ${look} cx="${n2(x + w / 2)}" cy="${n2(y + h / 2)}" rx="${n2(w / 2)}" ry="${n2(h / 2)}"/>`;
-  return `<rect ${look} x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}"${o.kind === 'round' ? ` rx="${n2(Math.min(w, h) * 0.18)}"` : ''}/>`;
+  return `<rect ${look} x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}"${o.kind === 'round' ? ` rx="${n2(Math.min(w, h) * (Number.isFinite(o.round) ? o.round : 18) / 100)}"` : ''}/>`;
+}
+
+/**
+ * One lobe of an orbital, as a teardrop from the nucleus at (0, 0) out along +x: narrow where it starts, round at
+ * the far end. `len` is how far it reaches, `halfW` how wide it is at its widest.
+ */
+export const lobePath = (len, halfW) =>
+  `M0 0C${n2(len * 0.20)} ${n2(-halfW * 0.55)} ${n2(len * 0.90)} ${n2(-halfW * 1.45)} ${n2(len)} 0`
+  + `C${n2(len * 0.90)} ${n2(halfW * 1.45)} ${n2(len * 0.20)} ${n2(halfW * 0.55)} 0 0Z`;
+
+/**
+ * An orbital: s, p, sp3, a single lobe, d or dz². The lobes of one phase are filled with the shape's fill colour and
+ * those of the other are left white, which is how phases are shown; with no fill colour every lobe is an outline.
+ */
+function orbitalMarkup(o, c, x, y, w, h) {
+  const L = w / 2, W = h / 2, R = Math.min(L, W);
+  const look = phase => `fill="${o.fill ? (phase > 0 ? esc(o.fill) : '#ffffff') : 'none'}" stroke="${esc(c || '#000000')}" stroke-width="${n2(o.w)}"${o.dash ? ` stroke-dasharray="${n2(o.w * 5)} ${n2(o.w * 4)}"` : ''}`;
+  const lobe = (len, halfW, angle, phase, shift = 0) =>
+    `<path ${look(phase)} d="${lobePath(len, halfW)}" transform="rotate(${n2(angle)})${shift ? ` translate(${n2(shift)} 0)` : ''}"/>`;
+  const parts = {
+    'orb-s': () => `<circle ${look(1)} cx="0" cy="0" r="${n2(R)}"/>`,
+    'orb-lobe': () => lobe(w, W, 0, 1, -L),
+    'orb-p': () => lobe(L, W, 0, 1) + lobe(L, W, 180, -1),
+    'orb-sp3': () => lobe(L, W, 0, 1) + lobe(L * 0.42, W * 0.52, 180, -1),
+    'orb-d': () => [45, 135, 225, 315].map((a, i) => lobe(R * 1.35, R * 0.45, a, i % 2 ? -1 : 1)).join(''),
+    'orb-dz2': () => lobe(L, W * 0.72, 0, 1) + lobe(L, W * 0.72, 180, 1)
+      + `<ellipse ${look(-1)} cx="0" cy="0" rx="${n2(W * 0.38)}" ry="${n2(W)}"/>`,
+  }[o.kind];
+  return `<g id="${o.id}" class="shape orbital" transform="translate(${n2(x + L)} ${n2(y + W)})${o.turn ? ` rotate(${n2(o.turn)})` : ''}">${parts ? parts() : ''}</g>`;
 }
 
 /* ---------- ring fills and highlights, drawn beneath the bonds ---------- */
@@ -748,7 +856,12 @@ function highlightMarkup(doc, ids, bonds, labels) {
     const r = R - inset, at = `class="highlight" data-for="${s.id}"`;
     if (s.A)
       return `<line ${at} x1="${n2(s.A.x)}" y1="${n2(s.A.y)}" x2="${n2(s.B.x)}" y2="${n2(s.B.y)}" stroke="${fill}" stroke-width="${n2(r * 2)}" stroke-linecap="round"/>`;
-    if (!s.l) return `<circle ${at} cx="${n2(s.a.x)}" cy="${n2(s.a.y)}" r="${n2(r * 1.15)}" fill="${fill}"/>`;
+    if (!s.l) return `<circle ${at} cx="${n2(s.a.x)}" cy="${n2(s.a.y)}" r="${n2(r)}" fill="${fill}"/>`;
+    if (s.a.hlRound) { // a circle just big enough for the label, rather than a rounded box
+      const q = labelBox(s.l), cx = (q[0] + q[2]) / 2, cy = (q[1] + q[3]) / 2;
+      const rad = Math.hypot(q[2] - q[0], q[3] - q[1]) / 2 + R * 0.5 - inset;
+      return `<circle ${at} cx="${n2(cx)}" cy="${n2(cy)}" r="${n2(Math.max(0, rad))}" fill="${fill}"/>`;
+    }
     const b = labelBox(s.l), p = R * 0.6 - inset;
     return `<rect ${at} x="${n2(b[0] - p)}" y="${n2(b[1] - p)}" width="${n2(b[2] - b[0] + 2 * p)}" height="${n2(b[3] - b[1] + 2 * p)}" rx="${n2(Math.max(0, R - inset))}" fill="${fill}"/>`;
   };
@@ -927,6 +1040,7 @@ export function bounds(doc, ids) {
 
 /** Box around a caption, arrow, shape or bracket: [x0, y0, x1, y1]. */
 export function objectBox(o, doc) {
+  if (o.type === 'table') { const { w, h } = tableGrid(o); return [o.x1, o.y1, o.x1 + w, o.y1 + h]; }
   if (o.type === 'text') {
     const m = layoutText(o), x = textLeft(o, m.w);
     return [x, o.y, x + m.w, o.y + m.h];

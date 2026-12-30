@@ -1,9 +1,9 @@
 import { arrowKind } from '../src/core/arrow.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readChemDraw } from '../importers/chemdraw/read.js';
-import { toCDXML } from '../importers/chemdraw/write.js';
-import { parseXML } from '../importers/chemdraw/parse.js';
+import { readCDX } from '../importers/cdx/read.js';
+import { toCDXML } from '../importers/cdx/write.js';
+import { parseXML } from '../importers/cdx/parse.js';
 import { newDoc, addAtom, addBond, addObject, analyse, normalize, findRings, fillRing, adjacency, hCount } from '../src/core/model.js';
 import { readAtomText, hillText } from '../src/core/chem.js';
 import { addRing } from '../src/core/edit.js';
@@ -15,7 +15,7 @@ import { addAbbreviations } from '../src/core/abbreviations.js';
 
 addAbbreviations(builtins.abbreviations);
 
-const bytes = s => new TextEncoder().encode(s), read = (body, page = 'BoundingBox="0 0 540 720"') => readChemDraw(bytes(`<?xml version="1.0"?><!DOCTYPE CDXML SYSTEM "x" ><CDXML BondLength="14.40" LabelSize="10" LineWidth="0.60" BoldWidth="2" BondSpacing="18" HashSpacing="2.5" MarginWidth="1.6" color="0"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable><fonttable><font id="3" name="Arial"/></fonttable><page id="1" ${page}>${body}</page></CDXML>`));
+const bytes = s => new TextEncoder().encode(s), read = (body, page = 'BoundingBox="0 0 540 720"') => readCDX(bytes(`<?xml version="1.0"?><!DOCTYPE CDXML SYSTEM "x" ><CDXML BondLength="14.40" LabelSize="10" LineWidth="0.60" BoldWidth="2" BondSpacing="18" HashSpacing="2.5" MarginWidth="1.6" color="0"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable><fonttable><font id="3" name="Arial"/></fonttable><page id="1" ${page}>${body}</page></CDXML>`));
 const objs = d => Object.values(d.objects), PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 test('CDXML structures', () => {
@@ -54,7 +54,7 @@ test('export to CDXML reads back the same', () => {
   addObject(d, { type: 'shape', kind: 'round', x1: 10, y1: 110, x2: 60, y2: 180, w: 0.6, fill: '#ff0000', color: '#ff0000', back: true }); addObject(d, { type: 'shape', kind: 'ellipse', x1: 10, y1: 210, x2: 60, y2: 280, w: 0.6, dash: true, fill: null, back: true });
   const c = addObject(d, { type: 'shape', kind: 'path', w: 0.6, fill: null, dash: false, back: false, head: 1, tail: 0, closed: false }); setPath(c, [[0, 0], [10, 30], [20, 30], [30, 0], [40, -30], [50, -30], [60, 0]].map(([x, y]) => ({ x: x + 400, y: y + 400 })));
   addObject(d, { type: 'shape', kind: 'image', img: addImage('data:image/png;base64,' + PNG), x1: 400, y1: 10, x2: 440, y2: 50, w: 0.6, back: true });
-  const xml = toCDXML(d), { doc, notes } = readChemDraw(bytes(xml)), x = normalize(d); assert.deepEqual(notes, []);
+  const xml = toCDXML(d), { doc, notes } = readCDX(bytes(xml)), x = normalize(d); assert.deepEqual(notes, []);
   assert.equal(parseXML(xml).name, 'CDXML');
   assert.equal(hillText(analyse(doc).f), hillText(analyse(d).f)); assert.equal(analyse(doc).charge, 1);
   const atom = a => [a.el, a.label, a.charge, a.radical, a.isotope, a.color, a.hl].join(), bond = b => [b.order, b.type, b.pos, b.color, b.hl].join();
@@ -70,9 +70,9 @@ const cdx = (gap = 10) => new Uint8Array([...Buffer.from('VjCD0100'), 4, 3, 2, 1
   obj(0x8004, 3, prop(0x0200, [...u32(50 * 65536), ...u32(100 * 65536)])), obj(0x8004, 4, prop(0x0200, [...u32(50 * 65536), ...u32(114.4 * 65536)]), prop(0x0402, u16(8)), prop(0x042b, u16(0))),
   obj(0x8005, 5, prop(0x0604, u32(3)), prop(0x0605, u32(4)), prop(0x0600, u16(2))))))]);
 test('binary CDX', () => {
-  for (const gap of [10, 16]) { const { doc } = readChemDraw(cdx(gap)); assert.equal(hillText(analyse(doc).f), 'CH2O'); const o = Object.values(doc.atoms).find(a => a.el === 'O'); assert.ok(Math.abs(o.x - 114.4) < 0.01 && o.y === 50); }
+  for (const gap of [10, 16]) { const { doc } = readCDX(cdx(gap)); assert.equal(hillText(analyse(doc).f), 'CH2O'); const o = Object.values(doc.atoms).find(a => a.el === 'O'); assert.ok(Math.abs(o.x - 114.4) < 0.01 && o.y === 50); }
 });
-test('damaged ChemDraw files fail cleanly', () => {
-  const good = cdx(); for (let i = 1; i < good.length - 1; i += 3) { try { readChemDraw(good.slice(0, i)); } catch (e) { assert.ok(e instanceof Error && e.message.length > 5); } }
-  assert.throws(() => readChemDraw(bytes('<svg/>')), /not a ChemDraw/); assert.throws(() => readChemDraw(bytes('')), /not a ChemDraw/); assert.throws(() => read(''), /empty/);
+test('damaged CDX files fail cleanly', () => {
+  const good = cdx(); for (let i = 1; i < good.length - 1; i += 3) { try { readCDX(good.slice(0, i)); } catch (e) { assert.ok(e instanceof Error && e.message.length > 5); } }
+  assert.throws(() => readCDX(bytes('<svg/>')), /not a CDXML/); assert.throws(() => readCDX(bytes('')), /not a CDXML/); assert.throws(() => read(''), /empty/);
 });

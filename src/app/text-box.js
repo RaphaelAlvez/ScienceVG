@@ -1,6 +1,7 @@
 // Typing directly on the page: atom labels and captions.
 import { adjacency, atomText, setAtomText, addObject } from '../core/model.js';
-import { layoutText, textLeft, bracketText } from '../core/render.js';
+import { bracketText } from '../core/render.js';
+import { tableGrid, cellAt, alignOf, setCell } from '../core/table.js';
 import { parseText, toText, CAPTION_FORMATS } from '../core/caption.js';
 import { placeBeside, growBeside, sideOf, alignText } from '../core/edit.js';
 
@@ -52,6 +53,44 @@ export function editBracketText(editor, id, which) {
     editor.change(d => { d.objects[id][which] = text.trim(); });
   });
   fit();
+}
+
+/* =================== table cells =================== */
+/**
+ * Type in one cell. Enter and Tab put the text in and go on to the next cell (down, or across; with Shift, back),
+ * so a table can be filled in without touching the mouse. Escape leaves the cell as it was.
+ */
+export function editTableCell(editor, id, row, col) {
+  const { doc, k } = editor, o = doc.objects[id];
+  if (!o || o.type !== 'table' || !o.cells[row]) return;
+  const { xs, ys } = tableGrid(o);
+  const input = document.createElement('input');
+  input.className = 'inplace cell';
+  input.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}`);
+  input.spellcheck = false;
+  input.maxLength = 200;
+  input.value = cellAt(o, row, col);
+  input.style.cssText = `left:${xs[col] * k + 1}px;top:${ys[row] * k + 1}px;width:${(xs[col + 1] - xs[col]) * k - 2}px;`
+    + `height:${(ys[row + 1] - ys[row]) * k - 2}px;font:${row < o.head ? 'bold ' : ''}${o.size * k}px "${o.font}",sans-serif;`
+    + `text-align:${alignOf(o, col)};padding:0 ${o.pad * k}px`;
+  let next = null; // where to carry on, once this cell is in
+  input.onkeydown = e => {
+    e.stopPropagation();
+    const back = e.shiftKey;
+    if (e.key === 'Escape') return editor.closeText(false);
+    if (e.key === 'Enter') { next = { row: row + (back ? -1 : 1), col }; return editor.closeText(true); }
+    if (e.key === 'Tab') { e.preventDefault(); next = { row, col: col + (back ? -1 : 1) }; return editor.closeText(true); }
+  };
+  input.onblur = () => editor.closeText();
+  editor.content.querySelector(`#${id} .cell[data-row="${row}"][data-col="${col}"]`)?.setAttribute('visibility', 'hidden');
+  editor.openBox(input, text => {
+    if (text !== null && text !== cellAt(o, row, col)) editor.change(d => setCell(d.objects[id], row, col, text));
+    else editor.render();
+    const t = editor.doc.objects[id];
+    if (next && t && next.row >= 0 && next.col >= 0 && next.row < t.rows.length && next.col < t.cols.length)
+      setTimeout(() => editTableCell(editor, id, next.row, next.col), 0);
+  });
+  input.select();
 }
 
 /* =================== captions =================== */

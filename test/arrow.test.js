@@ -5,8 +5,8 @@ import { newDoc, addObject, addAtom, addBond, normalize, setAtomText } from '../
 import { ARROW_KINDS, SHAFTS, HEADS, arrowSpec, arrowKind, setArrowKind, arrowCurve, arrowMiddle, bendTo, slideEnd, moveEnd, reverseArrow } from '../src/core/arrow.js';
 import { transform, setCharge, addCharge, stack } from '../src/core/edit.js';
 import { renderDoc, bounds, chargeOf } from '../src/core/render.js';
-import { toCDXML } from '../importers/chemdraw/write.js';
-import { readChemDraw } from '../importers/chemdraw/read.js';
+import { toCDXML } from '../importers/cdx/write.js';
+import { readCDX } from '../importers/cdx/read.js';
 import { addAbbreviations } from '../src/core/abbreviations.js';
 import { builtins } from '../src/generated/contents.js';
 
@@ -75,11 +75,11 @@ test('arrows and lines of older files are understood', () => {
   assert.deepEqual(Object.values(again.objects).map(o => ({ ...o, id: 0 })), now.map(o => ({ ...o, id: 0 })));
 });
 
-test('arrows survive a trip through ChemDraw', () => {
+test('arrows survive a trip through CDXML', () => {
   for (const kind of Object.keys(ARROW_KINDS)) for (const bend of [0, 25, -60]) {
     const doc = newDoc(), { curve, ...look } = arrowSpec(kind);
     const o = addObject(doc, { type: 'arrow', ...look, x1: 100, y1: 200, x2: 180, y2: 240, w: 0.6, bend });
-    const [back] = Object.values(readChemDraw(new TextEncoder().encode(toCDXML(doc))).doc.objects);
+    const [back] = Object.values(readCDX(new TextEncoder().encode(toCDXML(doc))).doc.objects);
     for (const key of ['shaft', 'head', 'tail', 'dash', 'cross']) assert.equal(back[key], o[key], `${kind} ${bend} ${key}`);
     for (const key of ['x1', 'y1', 'x2', 'y2', 'bend']) near(back[key], o[key], 0.1);
   }
@@ -109,7 +109,7 @@ test('charges: plain, circled, and on labels', () => {
   addCharge(b, 1); assert.equal(chargeOf(b), 2);
   addCharge(b, -2); assert.equal(b.label, 'NMe3');
   setCharge(b, 1); b.circled = true;
-  const back = Object.values(readChemDraw(new TextEncoder().encode(toCDXML(doc))).doc.atoms);
+  const back = Object.values(readCDX(new TextEncoder().encode(toCDXML(doc))).doc.atoms);
   assert.deepEqual(back.map(x => [chargeOf(x), x.circled]), [[1, true], [1, true]]);
   assert.equal(normalize(doc).atoms.a1.circled, true);
 });

@@ -1,11 +1,11 @@
-// Zip archives, PowerPoint files, and ChemDraw text on the clipboard.
+// Zip archives, PowerPoint files, and CDXML text on the clipboard.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newDoc, addAtom, addBond, addObject, pageTop } from '../src/core/model.js';
 import { makeZip, listZip } from '../src/core/zip.js';
 import { toPPTX, pagesOf, piecesOf, placeOnSlide } from '../importers/powerpoint.js';
-import { toCDXML } from '../importers/chemdraw/write.js';
-import { readChemDraw } from '../importers/chemdraw/read.js';
+import { toCDXML } from '../importers/cdx/write.js';
+import { readCDX } from '../importers/cdx/read.js';
 import { isDrawing } from '../src/core/svgfile.js';
 
 test('zip archives come back as they were written', async () => {
@@ -73,17 +73,17 @@ test('PowerPoint: a slide for each page with something on it', async () => {
   for (const n of svgs) assert.ok(isDrawing(await read(n)), n);
 });
 
-test('ChemDraw text pasted back gives the same structure', () => {
-  const doc = drawing(), { doc: back } = readChemDraw(new TextEncoder().encode(toCDXML(doc, 'x')));
+test('CDXML text pasted back gives the same structure', () => {
+  const doc = drawing(), { doc: back } = readCDX(new TextEncoder().encode(toCDXML(doc, 'x')));
   assert.deepEqual(Object.values(back.atoms).map(a => a.el || 'C').sort(), ['C', 'O']);
   assert.equal(Object.keys(back.bonds).length, 1);
 });
 
-test('Molfiles, as ChemDraw copies them', async () => {
+test('Molfiles, as other programs copy them', async () => {
   const { readMolfile, isMolfile } = await import('../importers/molfile.js');
   const { analyse } = await import('../src/core/model.js');
   const mol = `
-  ChemDraw12172612002D
+  SomeProg12172612002D
 
   5  4  0  0  0  0  0  0  0  0999 V2000
    -0.7145    0.2062    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
@@ -113,3 +113,54 @@ M  END
   assert.equal(analyse(doc).charge, 1);
 });
 function near(a, b) { assert.ok(Math.abs(a - b) < 0.01, `${a} ≠ ${b}`); }
+
+test('V3000 Molfiles are written and read back the same', async () => {
+  const { toMolfileV3000, chemicalPart } = await import('../src/core/descriptors.js');
+  const { readMolfile, isMolfile } = await import('../importers/molfile.js');
+  const doc = drawing(), { part } = chemicalPart(doc);
+  const text = toMolfileV3000(part, 'x');
+  assert.match(text, /V3000/);
+  assert.match(text, /M {2}V30 COUNTS 2 1 0 0 0/);
+  assert.ok(isMolfile(text), 'a V3000 file is recognised');
+  const { doc: back } = readMolfile(text);
+  assert.deepEqual(Object.values(back.atoms).map(a => a.el).sort(), ['C', 'O']);
+  assert.equal(Object.keys(back.bonds).length, 1);
+});
+
+test('V3000 charges, isotopes and wedges survive the trip', async () => {
+  const { toMolfileV3000, chemicalPart } = await import('../src/core/descriptors.js');
+  const { readMolfile } = await import('../importers/molfile.js');
+  const doc = newDoc(), a = addAtom(doc, 20, 20), b = addAtom(doc, 34, 20);
+  a.el = 'N'; a.charge = 1; b.isotope = 13;
+  addBond(doc, a.id, b.id, { type: 'wedge' });
+  const { part } = chemicalPart(doc), { doc: back } = readMolfile(toMolfileV3000(part, ''));
+  const n = Object.values(back.atoms).find(x => x.el === 'N');
+  assert.equal(n.charge, 1);
+  assert.equal(Object.values(back.atoms).find(x => x.isotope).isotope, 13);
+  assert.equal(Object.values(back.bonds)[0].type, 'wedge');
+});
+
+test('a reaction goes out as an RXN file and comes back whole', async () => {
+  const { toRXN, readRXN, isRXN } = await import('../importers/rxn.js');
+  const doc = newDoc();
+  const chain = (x, n) => { let p = null; for (let i = 0; i < n; i++) { const a = addAtom(doc, x + i * 13, 60 + (i % 2 ? 8 : 0)); if (p) addBond(doc, p, a.id); p = a.id; } };
+  chain(40, 3); chain(95, 2); chain(200, 5);
+  addObject(doc, { type: 'text', x: 82, y: 66, text: '+', size: 12, font: 'Arial', align: 'left', chem: false, color: null });
+  addObject(doc, { type: 'arrow', x1: 140, y1: 66, x2: 185, y2: 66, w: 0.6, head: 'full', tail: 'none', shaft: 'single', bend: 0, color: null });
+  const text = toRXN(doc, { title: 'test' });
+  assert.ok(isRXN(text));
+  assert.match(text, /^\$RXN/);
+  assert.equal(text.split('\n')[4], '  2  1', 'two reactants, one product');
+  assert.equal((text.match(/\$MOL/g) || []).length, 3);
+  const { doc: back } = readRXN(text);
+  assert.equal(Object.keys(back.atoms).length, 10);
+  assert.equal(Object.values(back.objects).filter(o => o.type === 'arrow').length, 1, 'the arrow is drawn back in');
+  assert.deepEqual(Object.values(back.objects).filter(o => o.type === 'text').map(o => o.text), ['+']);
+});
+
+test('a drawing with no arrow cannot be an RXN file', async () => {
+  const { toRXN } = await import('../importers/rxn.js');
+  const doc = newDoc(), a = addAtom(doc, 20, 20), b = addAtom(doc, 34, 20);
+  addBond(doc, a.id, b.id);
+  assert.throws(() => toRXN(doc), /arrow/);
+});

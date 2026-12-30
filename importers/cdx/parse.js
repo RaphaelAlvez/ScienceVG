@@ -1,4 +1,4 @@
-// Readers for ChemDraw's two file encodings. Both produce the same plain tree,
+// Readers for the format's two encodings, .cdxml and .cdx. Both produce the same plain tree,
 // { name, at: { attribute: value }, kids: [], text }, using CDXML's names, so one importer serves both.
 
 /* ---------- CDXML (text) ---------- */
@@ -13,7 +13,7 @@ const decode = s => s.includes('&')
   )
   : s;
 
-/** Read CDXML. Forgiving on purpose: ChemDraw files in the wild are not always valid XML. */
+/** Read CDXML. Forgiving on purpose: files in the wild are not always valid XML. */
 export function parseXML(src) {
   const root = { name: '', at: {}, kids: [], text: '' }, stack = [root];
   const tag = /<(?:!--[\s\S]*?-->|!\[CDATA\[([\s\S]*?)\]\]>|[?!](?:[^>"]|"[^"]*")*>|(\/?)([\w:.-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>)/g;
@@ -43,7 +43,7 @@ const OBJECTS = {
   0x800a: 'altgroup', 0x800d: 'scheme', 0x800e: 'step', 0x8010: 'spectrum', 0x8011: 'objecttag', 0x8016: 'table',
   0x8017: 'bracketedgroup', 0x8018: 'bracketattachment', 0x8019: 'crossingbond',
   0x8023: 'tlcplate', 0x8024: 'tlclane', 0x8025: 'tlcspot', 0x8021: 'arrow', 0x8026: 'chemicalproperty', 0x8027: 'arrow',
-  // the published table says 8027; ChemDraw writes 8021
+  // the published table says 8027; real files have 8021
 };
 
 // Helpers for the tables below: numbers to names, and bits to names.

@@ -3,7 +3,7 @@ import { atomNear } from '../core/edit.js';
 import { adjacency, findRings } from '../core/model.js';
 import { samplePath } from '../core/path.js';
 import { arrowPoints } from '../core/arrow.js';
-import { layoutLabel, objectBox, bracketText, delocalBonds } from '../core/render.js';
+import { layoutLabel, objectBox, bracketText, delocalBonds, attachLine } from '../core/render.js';
 import { middle, segmentDistance, insidePolygon } from './geometry.js';
 
 /** The atom, bond or object at a point: { type, id } or null. `k` is screen pixels per point. */
@@ -23,6 +23,10 @@ export function hitTest(doc, p, k) {
     atom = Object.values(doc.atoms).find(a => layoutLabel(doc, a, adj[a.id])?.boxes.some(inBox));
   }
   if (atom) return { type: 'atom', id: atom.id };
+  // 1½. The wavy line of an attachment point. It is not a bond and not quite an atom: clicking it takes hold of the
+  // point itself, as clicking a terminal atom would, so the bond it crosses is never picked up by mistake.
+  const wavy = attachAt(doc, p, Math.max(L * 0.1, 4 / k));
+  if (wavy) return { type: 'atom', id: wavy };
   // 2. The nearest bond.
   let best = null, reach = Math.max(L * 0.2, 4 / k);
   for (const b of Object.values(doc.bonds)) {
@@ -38,13 +42,23 @@ export function hitTest(doc, p, k) {
   return object ? { type: 'obj', id: object.id } : null;
 }
 
+/** The attachment point whose wavy line is under the point, or null. */
+export function attachAt(doc, p, reach, adj = adjacency(doc)) {
+  for (const a of Object.values(doc.atoms)) {
+    if (!a.attach) continue;
+    const w = attachLine(doc, a, adj[a.id]);
+    if (w && segmentDistance(p, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }) < reach) return a.id;
+  }
+  return null;
+}
+
 function hitObject(doc, o, p, reach) {
   /** Is the point on a line through these points? */
   const on = line => line.some((q, i) => i && segmentDistance(p, line[i - 1], q) < reach + 2);
   if (o.type === 'arrow') return on(arrowPoints(o));
   const b = objectBox(o, doc);
   if (p.x < b[0] - reach || p.x > b[2] + reach || p.y < b[1] - reach || p.y > b[3] + reach) return false;
-  if (o.type === 'text' || o.fill || o.kind === 'image') return true;
+  if (o.type === 'text' || o.type === 'table' || o.fill || o.kind === 'image') return true;
   if (o.kind === 'path') return on(samplePath(o));
   if (o.type === 'bracket') return !!bracketTextAt(doc, o, p, reach) || bracketSide(o, p) < reach + 4;
   const sides = Math.min(p.x - b[0], b[2] - p.x);

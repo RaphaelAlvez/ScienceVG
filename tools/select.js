@@ -6,7 +6,7 @@ import { adjacency } from '../src/core/model.js';
 
 export default {
   id: 'select',
-  hint: 'Drag to move or marquee · Double-click selects the molecule · Ctrl-drag copies · Drag a lone pair or dot round its atom, a charge anywhere',
+  hint: 'Drag to move or marquee · Click to select, Ctrl-click for one atom or bond at a time, double-click for the molecule · Ctrl-drag copies · Drag a charge, dot or lone pair round its atom, Alt to place it anywhere',
   cursor: 'default',
   keepsSelection: true,
   buttons: [{ id: 'select', name: 'Select', icon: 'select' }],
@@ -19,15 +19,17 @@ export default {
   drag(g) {
     if (g.hit?.type !== 'mark') return dragSelection(g);
     const { id, index, it } = g.hit;
-    if (it === 'q') return g.preview(doc => { // a charge goes anywhere; one written in a label leaves it
-      const a = doc.atoms[id];
-      a.qFree = true;
-      a.qAt = { x: g.now.x - a.x, y: g.now.y - a.y };
-    });
-    g.preview(doc => { // round the atom, in steps of 15° (Alt: free)
+    g.mark = { id, index }; // the overlay draws the link to the atom
+    g.preview(doc => { // round the atom in steps of 15°; held free (Alt), it goes anywhere
       const a = doc.atoms[id], adj = adjacency(doc), now = markSpots(doc, a, adj[id], layoutLabel(doc, a, adj[id]));
-      a.spots = now.map(s => Math.round(Math.atan2(s.y - a.y, s.x - a.x) * 1800 / Math.PI) / 10);
-      a.spots[index] = Math.round(g.snap(Math.atan2(g.now.y - a.y, g.now.x - a.x)) * 1800 / Math.PI) / 10;
+      if (it === 'q') { // a charge written in a label leaves it as soon as it is dragged
+        a.qFree = true;
+        delete a.qAt;
+      }
+      a.spots = now.map(s => s.free ? { x: s.x - a.x, y: s.y - a.y } : Math.round(Math.atan2(s.y - a.y, s.x - a.x) * 1800 / Math.PI) / 10);
+      a.spots[index] = g.event.altKey
+        ? { x: g.now.x - a.x, y: g.now.y - a.y }
+        : Math.round(Math.atan2(g.now.y - a.y, g.now.x - a.x) * 1800 / Math.PI / 150) * 15;
       g.note = '';
     });
   },

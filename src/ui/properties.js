@@ -140,6 +140,7 @@ function objectFields(app, o) {
   }
   if (o.type === 'shape' && !isPicture) {
     if (!isPath) out.push(field('Type', selectField([['ellipse', 'Ellipse or circle'], ['rect', 'Rectangle'], ['round', 'Rounded rectangle']], o.kind, v => set('kind', v))));
+    if (o.kind === 'round') out.push(field('Corner', numberField(Number.isFinite(o.round) ? o.round : 18, v => set('round', v), { min: 0, max: 50, step: 1 })));
     if (!isPath || o.closed) out.push(field('Fill', colorField(o.fill, c => set('fill', c), { none: 'No fill' })));
     out.push(field('Dashed', checkbox(o.dash, v => set('dash', v))));
   }

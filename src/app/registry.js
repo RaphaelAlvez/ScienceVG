@@ -67,7 +67,9 @@ export class Registry extends EventTarget {
     if (button) return { id, name: button.name, run: app => app.editor.setTool(this.toolOf(button, app.editor)) };
     if (!command) return null;
     const name = typeof command.name === 'function' ? command.name(arg) : command.name;
-    return { ...command, name, run: (app, extra) => command.run(app, arg, extra) };
+    const icon = typeof command.icon === 'function' ? command.icon(arg) : command.icon; // the argument can pick the icon too
+    const bind = fn => fn && (app => fn(app, arg)); // whether it is on, or allowed, is asked of the argument too
+    return { ...command, name, icon, active: bind(command.active), enabled: bind(command.enabled), run: (app, extra) => command.run(app, arg, extra) };
   }
   /** A button's tool setting. `liveOptions` fills in what changes over time, such as the last colour used. */
   toolOf(button, editor) {

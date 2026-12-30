@@ -1,6 +1,7 @@
 // Editing operations on a document. No DOM and no interaction state.
 import { setBond, addAtom, addBond, addObject, adjacency, components, findBond, shortestPath, fillRing, markRing, captionsOn, findRings, placeCentres } from './model.js';
-import { parseLabel } from './chem.js';
+import { parseLabel, isMetal } from './chem.js';
+import { scaleTable, fixBox } from './table.js';
 import { bounds, objectBox, layoutText, textLeft, doubleSide, chargeOf, crossings, placeSpots, markItems } from './render.js';
 import { setPath, pathPoints } from './path.js';
 import { mirrorHeads, arrowMiddle } from './arrow.js';
@@ -206,19 +207,32 @@ export function joinAtoms(doc, id1, id2) {
 export function transform(doc, ids, fn, { scale = 1, mirror = false } = {}) {
   for (const id of ids) {
     const a = doc.atoms[id], o = doc.objects[id], b = doc.bonds[id];
-    if (a?.spots) { // dots and lone pairs turn and mirror with the atom
+    if (a?.spots) { // dots, lone pairs and charges turn and mirror with the atom
       const c = fn(a);
-      a.spots = a.spots.map(d => { const q = fn({ x: a.x + Math.cos(d * DEG), y: a.y + Math.sin(d * DEG) }); return Math.round(Math.atan2(q.y - c.y, q.x - c.x) / DEG * 10) / 10; });
+      a.spots = a.spots.map(d => {
+        if (!Number.isFinite(d)) { const q = fn({ x: a.x + d.x, y: a.y + d.y }); return { x: q.x - c.x, y: q.y - c.y }; } // one placed freely keeps its offset
+        const q = fn({ x: a.x + Math.cos(d * DEG), y: a.y + Math.sin(d * DEG) });
+        return Math.round(Math.atan2(q.y - c.y, q.x - c.x) / DEG * 10) / 10;
+      });
     }
     if (a?.qAt) { const c = fn(a), q = fn({ x: a.x + a.qAt.x, y: a.y + a.qAt.y }); a.qAt = { x: q.x - c.x, y: q.y - c.y }; }
     if (a) Object.assign(a, fn(a));
     if (o) {
+      if (Number.isFinite(o.turn)) { // an orbital points somewhere: follow the turn (or the mirror) the map applies
+        const m = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 }, c = fn(m), q = fn({ x: m.x + 1, y: m.y });
+        const went = Math.atan2(q.y - c.y, q.x - c.x) / DEG;
+        o.turn = (((mirror ? went - o.turn : o.turn + went) % 360) + 360) % 360;
+      }
       if (o.type === 'text') {
         const [x0, y0, x1, y1] = objectBox(o, doc), c = fn({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }), part = (o.x - x0) / (x1 - x0);
         if (o.width) o.width *= scale;
         const { w, h } = layoutText(o);
         o.x = c.x + (part - 0.5) * w;
         o.y = c.y - h / 2;
+      } else if (o.type === 'table') { // the corner moves; a scale takes the columns, rows and text with it
+        const p = fn({ x: o.x1, y: o.y1 });
+        o.x1 = p.x; o.y1 = p.y;
+        if (scale !== 1) scaleTable(o, scale); else fixBox(o);
       } else if (o.kind === 'path') setPath(o, pathPoints(o).map(fn));
       else if (o.type === 'arrow' || scale !== 1) {
         const p = fn({ x: o.x1, y: o.y1 }), q = fn({ x: o.x2, y: o.y2 });
@@ -308,9 +322,11 @@ export function respot(before, doc) {
 export function followHosts(before, doc) {
   for (const o of Object.values(doc.objects)) {
     const old = o.on && before.objects[o.id];
-    if (!old || old.on !== o.on || old.x !== o.x || old.y !== o.y) continue;
+    if (!old || old.on !== o.on || old.x !== o.x || old.y !== o.y || old.x1 !== o.x1 || old.y1 !== o.y1) continue;
     const a = anchor(before, o.on), b = anchor(doc, o.on);
-    if (a && b) { o.x += b.x - a.x; o.y += b.y - a.y; }
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    if (o.x1 === undefined) { o.x += dx; o.y += dy; } else { o.x1 += dx; o.x2 += dx; o.y1 += dy; o.y2 += dy; } // a caption, or an orbital's box
   }
 }
 
@@ -739,8 +755,8 @@ function layOut(doc, ids, options) {
 
 /**
  * What Clean up can take as its reference, in order: each ring system (biggest first; for a molecule without rings
- * the bond its chains are built from), then double and triple bonds outside rings, then end atoms (other elements
- * before carbon). Each is { type: 'ring' | 'bond' | 'atom', ids }.
+ * the bond its chains are built from), then one double or triple bond outside rings. Each is
+ * { type: 'ring' | 'bond', ids }. To work around one atom instead, select it and use `spreadAtom`.
  */
 function referenceCandidates(doc, comp, adj, inRing, units, rings) {
   const out = [];
@@ -760,12 +776,9 @@ function referenceCandidates(doc, comp, adj, inRing, units, rings) {
     out.push({ type: 'bond', ids: [root, adj[root][0].o.id] });
   }
   const seen = new Set(out.map(c => c.ids.slice().sort().join()));
-  // then one double or triple bond outside rings, and one end atom (another element before carbon): one of each is
-  // enough, the drawing can be turned by hand after
+  // then one double or triple bond outside rings: one is enough, the drawing can be turned by hand after
   const multiple = comp.flatMap(id => adj[id].filter(n => id < n.o.id && n.b.order > 1 && !inRing.has(n.b.id) && !seen.has([id, n.o.id].sort().join())).map(n => [id, n.o.id]))[0];
   if (multiple) out.push({ type: 'bond', ids: multiple });
-  const end = comp.filter(id => adj[id].length === 1).sort((a, b) => (doc.atoms[a].el === 'C' && !doc.atoms[a].label) - (doc.atoms[b].el === 'C' && !doc.atoms[b].label))[0];
-  if (end) out.push({ type: 'atom', ids: [end] });
   return out;
 }
 
@@ -856,18 +869,30 @@ export function straightenChain(doc, selected) {
   const root = roots.find(r => branchOf(adj, r.x, r.u)) ;
   if (!root) return null;
   const step = 30 * DEG, marks = { link: [root.b.id], chain: [...S] }, done = new Set([root.x]);
+  const t = ang(at(root.x), at(root.u)), beyond = branchOf(adj, root.x, root.u);
+  if (beyond) turnSome(doc, beyond, { ...at(root.x) }, norm(Math.round(t / step) * step - t));
+  zigzagOut(doc, adj, [[root.x, root.u]], S, done);
+  return marks;
+}
+
+/**
+ * Walk outwards from each [from, to] pair and turn every bond beyond it onto the usual zig-zag: 60° to either side
+ * where it can, else 30°, 90° or 120°, and straight on through a triple bond or an allene. Only atoms in `inSet`
+ * are moved, and only branches that do not lead back into a ring.
+ */
+function zigzagOut(doc, adj, seeds, inSet, done = new Set()) {
+  const at = id => doc.atoms[id];
   const turn = (p, c, delta) => { const beyond = branchOf(adj, p, c); if (beyond) turnSome(doc, beyond, { ...at(p) }, delta); };
   const linear = id => adj[id].length === 2 && (adj[id].some(n => n.b.order === 3) || adj[id].every(n => n.b.order === 2));
-  { const t = ang(at(root.x), at(root.u)); turn(root.x, root.u, norm(Math.round(t / step) * step - t)); }
-  const todo = [[root.x, root.u]];
+  const todo = [...seeds];
   while (todo.length) {
     const [p, c] = todo.shift();
     done.add(c);
     const into = ang(at(p), at(c));
     for (const n of adj[c]) {
       const d = n.o.id;
-      if (done.has(d) || !S.has(d) || !branchOf(adj, c, d)) continue;
-      const now = ang(at(c), at(d)), taken = adj[c].filter(m => m.o.id !== d && (done.has(m.o.id) || !S.has(m.o.id))).map(m => ang(at(c), m.o));
+      if (done.has(d) || !inSet.has(d) || !branchOf(adj, c, d)) continue;
+      const now = ang(at(c), at(d)), taken = adj[c].filter(m => m.o.id !== d && (done.has(m.o.id) || !inSet.has(m.o.id))).map(m => ang(at(c), m.o));
       const options = linear(c) ? [[0, 0]] : [[60, 0], [-60, 0], [0, 0.35], [30, 0.6], [-30, 0.6], [90, 0.6], [-90, 0.6], [120, 0.9], [-120, 0.9]];
       let best = null;
       for (const [deg, cost] of options) {
@@ -880,7 +905,53 @@ export function straightenChain(doc, selected) {
       todo.push([c, d]);
     }
   }
-  return marks;
+}
+
+/** How the bonds of an atom are spread, in degrees: 120° for two or three, and 120° + 60° on the far side for four. */
+const SPREAD = { 2: [0, 120], 3: [0, 120, 240], 4: [0, 120, 210, 270] };
+
+/**
+ * A metal centre is drawn flat as its coordination shape instead, upright, every bond plain: wedges and hashes say
+ * more about a metal's geometry than a drawing can keep true, so they are not used and any already there are
+ * flattened. A count with more than one shape cycles through them on repeated Clean up. Bonds drawn as anything
+ * else (dative, dashed) keep their look.
+ */
+const COORDINATION = {
+  4: [[0, 120, 210, 270], [30, 150, 210, 330]],      // as a carbon is drawn, then the cross seen from above
+  5: [[20, 90, 180, 270, 340]],                      // trigonal bipyramidal, flat
+  6: [[30, 90, 150, 210, 270, 330]],                 // octahedral: a six-pointed star
+};
+const STEREO = new Set(['wedge', 'hash']); // flattened on a metal centre, so the shape reads as drawn
+/** A metal centre: by its element, or by its label, since M and the like are written as a label over a generic atom. */
+const metalCentre = a => isMetal(a.el) || isMetal(a.label);
+
+/**
+ * Clean up around one atom: its bonds are spread at the usual angles (180° when it is linear, else SPREAD), turned
+ * as little as possible, and the chain hanging from each is then laid out at 30° steps. Bonds that lead into a ring
+ * cannot move, so the rest are fitted around them. Returns what to blink, or null when nothing could move.
+ */
+export function spreadAtom(doc, centre, options = {}) {
+  const adj = adjacency(doc), at = id => doc.atoms[id];
+  if (!at(centre) || !adj[centre] || adj[centre].length < 2) return null;
+  const arms = adj[centre].map(n => ({ id: n.o.id, bond: n.b, now: ang(at(centre), n.o), branch: branchOf(adj, centre, n.o.id) }))
+    .sort((a, b) => a.now - b.now); // in the order they go round, so the directions can be handed out in order too
+  if (!arms.some(m => m.branch)) return null;
+  const linear = arms.length === 2 && (arms.some(m => m.bond.order === 3) || arms.every(m => m.bond.order === 2));
+  const shapes = metalCentre(at(centre)) ? COORDINATION[arms.length] : null;
+  const shape = shapes ? shapes[(options.press || 0) % shapes.length] : null;
+  const spread = shape || (linear ? [0, 180] : SPREAD[arms.length] || arms.map((_, i) => i * 360 / arms.length));
+  let best = null; // the base direction and the first arm's slot that together move the arms least
+  const turns = shape ? 1 : 24; // a coordination shape is always drawn upright, so only which arm goes where is chosen
+  for (let k = 0; k < turns; k++) for (let shift = 0; shift < arms.length; shift++) {
+    const want = arms.map((_, i) => norm(k * 15 * DEG + spread[(i + shift) % arms.length] * DEG));
+    const cost = arms.reduce((s, m, i) => s + Math.abs(norm(want[i] - m.now)) * (m.branch ? 1 : 12), 0); // a bond into a ring weighs most
+    if (!best || cost < best.cost - 1e-9) best = { cost, want, shift };
+  }
+  for (const [i, m] of arms.entries()) if (m.branch) turnSome(doc, m.branch, { ...at(centre) }, norm(best.want[i] - m.now));
+  if (shape) for (const m of arms) if (STEREO.has(m.bond.type) && m.bond.order === 1) m.bond.type = 'plain'; // the shape is read flat
+  const moved = arms.filter(m => m.branch), inSet = new Set(moved.flatMap(m => [...m.branch]));
+  zigzagOut(doc, adj, moved.map(m => [centre, m.id]), inSet, new Set([centre]));
+  return { ref: [centre], link: moved.map(m => m.bond.id), chain: [...inSet] };
 }
 
 /**

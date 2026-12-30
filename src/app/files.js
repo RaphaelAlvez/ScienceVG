@@ -7,11 +7,11 @@ import { extract, insert, removeIds } from '../core/edit.js';
 import { bounds, layoutText } from '../core/render.js';
 import { storage } from './storage.js';
 import { isMolfile } from '../../importers/molfile.js';
-import { chemDrawInRTF } from '../core/ole.js';
+import { cdxInRTF } from '../core/ole.js';
 import { insertPicture } from './picture.js';
 import { chemicalPart } from '../core/descriptors.js';
 
-const FOREIGN = 'What was copied cannot be edited here: the browser only gets a picture, or nothing. Copy ChemDraw drawings from Word, or in ChemDraw use Edit > Copy As > CDXML Text.';
+const FOREIGN = 'What was copied cannot be edited here: the browser only gets a picture, or nothing. Copy a drawing from a Word file, or copy it as CDXML or Molfile text in the program it came from.';
 const RECOVERY = 'sciencevg.recovery', CLIPBOARD = 'sciencevg.clipboard', COPY_AS = 'sciencevg.copyAs';
 // Where these were kept before the project was renamed. Only read, never written.
 const OLD = { [RECOVERY]: 'valence.recovery', [CLIPBOARD]: 'valence.clipboard' };
@@ -202,7 +202,7 @@ export class Files extends EventTarget {
       result.doc = result.drawings.length > 1 ? await this.app.ui.chooseDrawing(file.name, result.drawings) : result.drawings[0];
       if (!result.doc) return false;
     }
-    // Only our own format keeps its handle: saving never overwrites someone's ChemDraw file.
+    // Only our own format keeps its handle: saving never overwrites a file from another program.
     this.newTab(); // each file opens in a tab of its own
     this.show(normalize(result.doc), withoutExtension(file.name), importer.native ? handle : null);
     if (!importer.native) this.editor.fitContent();
@@ -297,7 +297,7 @@ export class Files extends EventTarget {
   setCopyOptions(change) { storage.setJSON(COPY_AS, { ...this.copyOptions(), ...change }); }
   /**
    * Copy the selection, or everything, in one format for other programs:
-   * png (a picture), chemdraw (CDXML text, which ChemDraw turns into editable structures on paste) or svg (its code).
+   * png (a picture), cdxml (CDXML text, which other chemistry editors turn into editable structures on paste) or svg (its code).
    * ScienceVG keeps its own editable copy as well, so pasting here still works.
    */
   /** Copy a description of the selected structures, or of all of them, such as SMILES. `id` is a registered descriptor. */
@@ -329,25 +329,25 @@ export class Files extends EventTarget {
         this.picture = await sizeOf(await png);
         return this.toast(`Copied ${what} as a ${dpi} dpi picture${transparent ? ' with a transparent background' : ''}.`);
       }
-      const text = kind === 'chemdraw' ? await this.app.registry.exporters.get('chemdraw').write(part, { title: this.name }) : await toPortableSVG(part);
+      const text = kind === 'cdxml' ? await this.app.registry.exporters.get('cdxml').write(part, { title: this.name }) : await toPortableSVG(part);
       this.picture = null;
       await navigator.clipboard.writeText(text);
-      this.toast(kind === 'chemdraw' ? `Copied ${what} for ChemDraw. Paste it there to edit the structures.` : `Copied the SVG code of ${what}.`);
+      this.toast(kind === 'cdxml' ? `Copied ${what} as CDXML. Paste it into a chemistry editor to get editable structures.` : `Copied the SVG code of ${what}.`);
     } catch { this.toast('The browser blocked the system clipboard. Allow this page to use it and try again.'); }
   }
   onPaste(event) {
     if (this.editing()) return;
     event.preventDefault();
     const text = event.clipboardData.getData('text/plain') || '', rtf = event.clipboardData.getData('text/rtf') || '';
-    const embedded = rtf.includes('\\objdata') ? chemDrawInRTF(rtf) : [];
-    if (embedded.length) this.pasteChemDrawObjects(embedded); // ChemDraw drawings copied in Word
+    const embedded = rtf.includes('\\objdata') ? cdxInRTF(rtf) : [];
+    if (embedded.length) this.pasteEmbeddedCDX(embedded); // chemical drawings copied in Word
     else if (text.trim()) this.pasteText(text);
-    else if (!event.clipboardData.types.length) this.toast(FOREIGN); // only formats a browser cannot read, such as ChemDraw's own
+    else if (!event.clipboardData.types.length) this.toast(FOREIGN); // only formats a browser cannot read, such as a chemistry editor's own
     else this.paste([...event.clipboardData.files].find(f => f.type.startsWith('image/')));
   }
   pasteText(text) {
     if (isDrawing(text)) this.pasteDrawing(text); // the source of one of our own files
-    else if (/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE CDXML[^>]*>\s*)?<CDXML[\s>]/.test(text)) this.pasteFormat('chemdraw', text); // CDXML text, from ChemDraw or "Copy as"
+    else if (/^\s*(<\?xml[^>]*>\s*)?(<!DOCTYPE CDXML[^>]*>\s*)?<CDXML[\s>]/.test(text)) this.pasteFormat('cdxml', text); // CDXML text, from another chemistry editor or "Copy as"
     else if (isMolfile(text)) this.pasteFormat('molfile', text); // a structure copied as Molfile text
     else this.pasteCaption(text);
   }
@@ -365,9 +365,9 @@ export class Files extends EventTarget {
     this.place(part);
     this.toast('Pasted as an editable drawing. When you are done, copy it and paste it over the old picture.');
   }
-  /** Insert ChemDraw drawings (.cdx files) taken from Word's clipboard, side by side. */
-  async pasteChemDrawObjects(files) {
-    const reader = this.app.registry.importers.get('chemdraw');
+  /** Insert the chemical drawings (.cdx files) taken from Word's clipboard, side by side. */
+  async pasteEmbeddedCDX(files) {
+    const reader = this.app.registry.importers.get('cdxml');
     let part = null;
     try {
       for (const bytes of files) {
@@ -377,15 +377,15 @@ export class Files extends EventTarget {
         const k = part.style.bondLength / doc.style.bondLength, end = bounds(part);
         insert(part, doc, end[2] + 24 - b[0] * k, (end[1] + end[3]) / 2 - (b[1] + b[3]) / 2 * k, k);
       }
-    } catch (e) { return this.toast('The ChemDraw drawing could not be read: ' + e.message); }
-    if (!part) return this.toast('The ChemDraw drawing copied in Word is empty.');
+    } catch (e) { return this.toast('The drawing could not be read: ' + e.message); }
+    if (!part) return this.toast('The drawing copied in Word is empty.');
     this.clip = part;
     this.pastes = 1;
     storage.setJSON(CLIPBOARD, part);
     this.place(part);
-    this.toast(files.length > 1 ? `Pasted ${files.length} ChemDraw drawings from Word, ready to edit.` : 'Pasted the ChemDraw drawing from Word, ready to edit.');
+    this.toast(files.length > 1 ? `Pasted ${files.length} drawings from Word, ready to edit.` : 'Pasted the drawing from Word, ready to edit.');
   }
-  /** Insert a drawing that came as text in another format: CDXML (id chemdraw) or a Molfile (molfile). */
+  /** Insert a drawing that came as text in another format: CDXML (id cdxml) or a Molfile (molfile). */
   async pasteFormat(id, text) {
     let part;
     try { part = (await this.app.registry.importers.get(id).read(new TextEncoder().encode(text))).doc; } catch (e) { return this.toast('This could not be read: ' + e.message); }

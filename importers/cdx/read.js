@@ -1,4 +1,4 @@
-// ChemDraw tree -> ScienceVG document. Anything approximated or left out is reported in `notes`.
+// A CDX tree -> a ScienceVG document. Anything approximated or left out is reported in `notes`.
 import { parseXML, parseCDX } from './parse.js';
 import { ELEMENT_LIST, implicitH, parseLabel, readAtomText } from '../../src/core/chem.js';
 import {
@@ -8,7 +8,7 @@ import { bounds } from '../../src/core/render.js';
 import { addImage, toBase64 } from '../../src/core/images.js';
 import { setPath } from '../../src/core/path.js';
 
-/** ChemDraw writes Greek letters as Latin ones in the Symbol font. */
+/** Greek letters are written as Latin ones in the Symbol font. */
 const SYMBOL = Object.fromEntries([...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c, i) => [
   c,
   [...'αβχδεφγηιϕκλμνοπθρστυϖωξψζΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ'][i]
@@ -18,7 +18,7 @@ const yes = v => v === 'yes' || v === '1';
 
 /* =================== reading =================== */
 /** Read a .cdxml (text) or .cdx (binary) file. Returns { doc, notes } - notes list what was approximated or left out. */
-export function readChemDraw(bytes) {
+export function readCDX(bytes) {
   let root;
   if (String.fromCharCode(...bytes.subarray(0, 8)) === 'VjCD0100') root = parseCDX(bytes);
   else {
@@ -28,7 +28,7 @@ export function readChemDraw(bytes) {
     if (enc && !utf16 && !/^utf-?8$/i.test(enc)) try { text = new TextDecoder(enc).decode(bytes); } catch { /* unknown encoding name: keep UTF-8 */ }
     root = parseXML(text);
   }
-  if (root?.name !== 'CDXML') throw new Error('This is not a ChemDraw file.');
+  if (root?.name !== 'CDXML') throw new Error('This is not a CDXML or CDX file.');
   return fromTree(root);
 }
 
@@ -179,7 +179,7 @@ function fromTree(root) {
     for (const k of n.kids)
       if (k.name === 'objecttag' && k.at.Visible !== 'no') for (const c of k.kids) if (c.name === 't' && c.at.Visible !== 'no') caption(c, ctx, z);
   }
-  // ChemDraw line styles and the bond types they become.
+  // The format's line styles and the bond types they become.
   const BOND = {
     Bold: 'bold', Dash: 'dash', Hash: 'dash', Dot: 'dot', DashDot: 'dash', Wavy: 'wavy', WedgeBegin: 'wedge', WedgeEnd: 'wedge',
     WedgedHashBegin: 'hash', WedgedHashEnd: 'hash', HollowWedgeBegin: 'hollow', HollowWedgeEnd: 'hollow', WavyWedgeBegin: 'wavy',
@@ -242,7 +242,7 @@ function fromTree(root) {
     for (let i = 0; i < n; i++) out.push(at(t0 + k * i, h), at(t0 + k * (i + 1), -h), at(t0 + k * (i + 1)));
     return out;
   };
-  /** Any arrow or line. `old` is the arrow type of files made by early ChemDraw versions. */
+  /** Any arrow or line. `old` is the arrow type used by early versions of the format. */
   function arrow(e, ctx, from, to, old) {
     const z = +e.at.Z || 0,
       line = e.at.LineType || '',
@@ -531,7 +531,7 @@ function fromTree(root) {
     }
   }
   if (small) note('atom labels with their own text size now share one size', small);
-  for (const b of singles) { // left and right brackets are separate in ChemDraw; here a pair is one object
+  for (const b of singles) { // left and right brackets are separate in the file; here a pair is one object
     if (b.used) continue;
     const up = s => Math.abs(s.b.x1 - s.b.x2) < 1,
       mid = s => (s.b.y1 + s.b.y2) / 2,
@@ -589,13 +589,13 @@ function fromTree(root) {
   if (real && Math.abs(real / S.bondLength - 1) > 0.02) S.bondLength = +real.toFixed(2);
   doc.preset = Object.keys(PRESETS)
     .find(p => Object.entries(PRESETS[p]).every(([k, v]) => typeof v === 'string' ? S[k] === v : Math.abs(S[k] - v) <= v * 0.015))
-    || 'ChemDraw';
+    || 'As opened';
   if (PRESETS[doc.preset]) Object.assign(S, PRESETS[doc.preset]);
   if (list.some(a => a.hl) || Object.values(doc.bonds).some(b => b.hl)) S.highlightStyle = 'solid';
   if (oddFonts.size) notes.set(`text in ${[...oddFonts].slice(0, 3).join(', ')} is shown in a similar font`, 0);
   const b = bounds(doc);
   if (!b)
-    throw Object.assign(new Error(notes.size ? 'Nothing in this ChemDraw file can be shown here yet.' : 'This ChemDraw file is empty.'), { notes });
+    throw Object.assign(new Error(notes.size ? 'Nothing in this file can be shown here yet.' : 'This file is empty.'), { notes });
   const sx = b[0] < 0 ? 10 - b[0] : 0, sy = b[1] < 0 ? 10 - b[1] : 0;
   if (sx || sy) {
     for (const a of list) if (doc.atoms[a.id]) {

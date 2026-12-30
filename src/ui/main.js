@@ -1,6 +1,6 @@
 // Starts the program: registers the built-in features, creates the canvas, and builds the window around it.
 import { insertPicture } from '../app/picture.js';
-import { setUsedColors } from './menus.js';
+import { setUsedColors, popup } from './menus.js';
 import { documentColors } from '../core/model.js';
 import { builtins } from '../generated/contents.js'; // made by build.mjs from tools/, importers/, plugins/ and abbreviations/
 import shortcuts from '../../shortcuts.js';
@@ -44,7 +44,7 @@ loadOwnAbbreviations();
 app.editor = new Editor($('#stage'), $('#scroller'), app.registry);
 app.editor.compoundText = compoundTextFor(app);
 app.ui = {
-  toast, ask, chooseDrawing, confirm: confirmBox, refresh, openDialog, h, field,
+  toast, ask, chooseDrawing, confirm: confirmBox, refresh, openDialog, popup, h, field,
   showShortcuts: () => showShortcuts(app),
   showPlugins: () => showPlugins(app),
   showAbbreviations: () => showAbbreviations(app),

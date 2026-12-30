@@ -23,7 +23,6 @@ export function fragmentPicture(smiles) {
   const doc = newDoc(), from = addAtom(doc, 0, 0), to = addAtom(doc, 14.4, 0);
   drawFragment(doc, parseFragment(smiles), to, 0);
   addBond(doc, from.id, to.id);
-  const up = addAtom(doc, 0, -5), down = addAtom(doc, 0, 5);
-  addBond(doc, up.id, down.id, { type: 'wavy' });
+  from.attach = true; // the open end: drawn as the wavy line, with no hydrogens of its own
   return miniature(doc);
 }

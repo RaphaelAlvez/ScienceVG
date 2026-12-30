@@ -4,6 +4,8 @@ const poly = (n, r = 8.5, rot = -90, cx = 12, cy = 12) => Array.from({ length: n
 const ring = (n, rot) => `<path d="M${poly(n, 8.5, rot)}Z"/>`;
 const letter = (t, c = 'currentColor', s = 15, x = 12, y = 17.5) => `<text x="${x}" y="${y}" font-size="${s}" font-family="Arial" text-anchor="middle" fill="${c}" stroke="none">${t}</text>`;
 const fill = (d, c = 'currentColor') => `<path d="${d}" fill="${c}" stroke="none"/>`;
+/** One orbital lobe for an icon: a teardrop from (cx, cy) outwards. */
+const lobeIcon = (len, halfW, angle, cx = 12, cy = 12) => `<path d="M0 0C${(len * 0.2).toFixed(1)} ${(-halfW * 0.55).toFixed(1)} ${(len * 0.9).toFixed(1)} ${(-halfW * 1.45).toFixed(1)} ${len} 0C${(len * 0.9).toFixed(1)} ${(halfW * 1.45).toFixed(1)} ${(len * 0.2).toFixed(1)} ${(halfW * 0.55).toFixed(1)} 0 0Z" transform="translate(${cx} ${cy}) rotate(${angle})"/>`;
 const bars = ws => ws.map(([x, w], i) => `<path d="M${x} ${5 + i * 4.6}h${w}"/>`).join('');
 
 const I = {
@@ -25,6 +27,16 @@ const I = {
   'plus-circle': `<circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8" stroke="${A}"/>`, 'minus-circle': `<circle cx="12" cy="12" r="8"/><path d="M8 12h8" stroke="${A}"/>`,
   radical: letter('C', 'currentColor', 15, 10) + `<circle cx="19" cy="9" r="2" fill="${A}" stroke="none"/>`, lone: letter('O', 'currentColor', 14, 12, 20) + `<circle cx="9.500" cy="5" r="1.700" fill="${A}" stroke="none"/><circle cx="14.500" cy="5" r="1.700" fill="${A}" stroke="none"/>`,
   'shape-circle': `<circle cx="12" cy="12" r="8"/>`,
+  'erase-box': `<path d="M3 5h18v14H3z" stroke-dasharray="3 2.200"/><path d="M10 16.500l-2.500-2.500 4.500-4.500 2.500 2.500-4.500 4.500z" fill="#fff"/><path d="M9.200 12.300l2.500 2.500" stroke="${A}"/>`,
+  'erase-free': `<path d="M4 13c-.500-5 4-8.500 8.500-7s6.500 6.500 4 9.500-11.500 3-12.500-2.500z" stroke-dasharray="3 2.200"/><path d="M11 17l-2.500-2.500 4.500-4.500 2.500 2.500-4.500 4.500z" fill="#fff"/><path d="M10.200 12.800l2.500 2.500" stroke="${A}"/>`,
+  attach: `<path d="M3 17L13 11"/><path d="M8.900 4.100Q7.900 7.100 10.900 7.600Q14 8 13 11Q12 14 15.100 14.400Q18.200 14.900 17.100 17.900" stroke="${A}"/>`,
+  reaction: `<path d="M2 9l2.500 3L2 15M19 9l2.500 3L19 15"/><path d="M8.500 12h7" stroke="${A}"/>${fill('M14.500 9.500L18 12l-3.500 2.500z', A)}`,
+  'orb-s': `<circle cx="12" cy="12" r="7"/>`,
+  'orb-p': lobeIcon(9, 5, 0) + lobeIcon(9, 5, 180),
+  'orb-sp3': lobeIcon(10, 5.5, 0) + lobeIcon(4.4, 3, 180),
+  'orb-lobe': lobeIcon(18, 6.5, 0, 3),
+  'orb-d': [45, 135, 225, 315].map(a => lobeIcon(8.5, 3.8, a)).join(''),
+  'orb-dz2': lobeIcon(8, 4, 0) + lobeIcon(8, 4, 180) + `<ellipse cx="12" cy="12" rx="2.600" ry="6.500"/>`,
   'shape-rect': `<rect x="3.500" y="6" width="17" height="12"/>`, 'shape-round': `<rect x="3.500" y="6" width="17" height="12" rx="4"/>`, 'shape-ellipse': `<ellipse cx="12" cy="12" rx="8.500" ry="6.500"/>`, 'shape-line': `<path d="M4 19L20 5"/>`,
   'bracket-square': `<path d="M8 4H4.500v16H8M16 4h3.500v16H16"/>`, 'bracket-round': `<path d="M8 4c-4.500 5-4.500 11 0 16M16 4c4.500 5 4.500 11 0 16"/>`, 'bracket-round-left': `<path d="M14 4c-4.500 5-4.500 11 0 16"/>`, 'bracket-round-right': `<path d="M10 4c4.500 5 4.500 11 0 16"/>`, 'bracket-square-left': `<path d="M14 4h-3.500v16H14"/>`, 'bracket-square-right': `<path d="M10 4h3.500v16H10"/>`,
   group: `<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="2 2"/><rect x="6" y="6" width="6" height="6"/><circle cx="15.500" cy="15.500" r="3" stroke="${A}"/>`, ungroup: `<rect x="3" y="4" width="8" height="8"/><circle cx="16.500" cy="16.500" r="4" stroke="${A}"/>`,
@@ -50,7 +62,10 @@ const I = {
   plugin: `<path d="M9 4.500a2 2 0 014 0V7h5v5h-1.500a2 2 0 000 4H18v4.500H5V16h1.500a2 2 0 000-4H5V7h4z"/>`,
   expand: `<path d="M3.500 12h4M11 7l5 5-5 5M16 12H8"/><path d="M20.500 4v16" stroke="${A}"/>`, contract: `<path d="M20.500 12H11M15 7l-5 5 5 5"/><path d="M4 4v16" stroke="${A}"/>`,
   library: `<rect x="4" y="4" width="7" height="7"/><rect x="13.500" y="4" width="7" height="7" fill="${A}" stroke="none"/><rect x="4" y="13.500" width="7" height="7"/><rect x="13.500" y="13.500" width="7" height="7"/>`,
-  grid: `<path d="M4 4h16v16H4zM4 9.300h16M4 14.700h16M9.300 4v16M14.700 4v16"/>`, ruler: `<path d="M2.500 8h19v8h-19zM6.500 8v3M10.500 8v4M14.500 8v3M18.500 8v4"/>`, pane: `<rect x="3.500" y="5" width="17" height="14"/><path d="M14.500 5v14" stroke="${A}"/>`,
+  grid: `<path d="M4 4h16v16H4zM4 9.300h16M4 14.700h16M9.300 4v16M14.700 4v16"/>`,
+  table: `<path d="M3 5h18v14H3z"/><path d="M3 9.500h18"/><path d="M3 14.500h18M9.500 9.500V19M15.500 9.500V19" stroke="${A}"/>`,
+  'row-add': `<path d="M3 5h18v6H3z"/><path d="M3 15h12v4H3z" stroke="${A}"/><path d="M18.500 14v6M15.500 17h6" stroke="${A}"/>`,
+  'col-add': `<path d="M3 4h7v16H3z"/><path d="M13 4h4v11h-4z" stroke="${A}"/><path d="M20 15.500v6M17 18.500h6" stroke="${A}"/>`, ruler: `<path d="M2.500 8h19v8h-19zM6.500 8v3M10.500 8v4M14.500 8v3M18.500 8v4"/>`, pane: `<rect x="3.500" y="5" width="17" height="14"/><path d="M14.500 5v14" stroke="${A}"/>`,
   open: `<path d="M3.500 19V5H10l2 2.500h7V10M3.500 19L7 10h14.500L18 19z"/>`, image: `<rect x="3.500" y="5" width="17" height="14"/><circle cx="8.500" cy="9.500" r="1.600" fill="${A}" stroke="none"/><path d="M4 17l5-4.500 3.500 3 3.500-4.500 4.500 5"/>`, print: `<path d="M7 8V3.500h10V8M7 17H3.500V8h17v9H17M7 13.500h10v7H7z"/>`, close: `<path d="M14.500 5l-7 7 7 7M8 12h12"/>`, help: `<circle cx="12" cy="12" r="9"/>${letter('?', 'currentColor', 13, 12, 16.700)}`, name: `<path d="M4 20l1-4.500L16 4.500 19.500 8 8.500 19z"/>`,
   // pictures
   adjust: `<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor" stroke="none"/>`,

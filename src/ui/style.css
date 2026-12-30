@@ -71,13 +71,19 @@ select:hover, input:hover { border-color: var(--accent-line); }
 .overlay, .content { pointer-events: none; } /* every click goes to the page itself: the drawing is rebuilt between the clicks of a double-click */
 .caption-box { cursor: text; min-height: 1.2em; overflow: visible; overflow-wrap: anywhere; } .caption-box sub, .caption-box sup { font-size: 0.72em; line-height: 0; }
 .overlay .hov { fill: #0b6b7033; stroke: none; } .overlay .hov.ln { stroke: #0b6b7033; stroke-linecap: round; } .overlay .hov.del { fill: #c2410c44; } .overlay .hov.del.ln { stroke: #c2410c44; }
-.overlay .snap { fill: none; stroke: #e07000; } .overlay .guide { fill: none; stroke: #2f9ea6; opacity: .45; }
+.overlay .snap { fill: none; stroke: #e07000; } .overlay .spot { fill: none; stroke: #1f9d55; }
+/* green, like the line from a mark to its atom: what a table was made from, and where a drawing would land */
+.overlay .link { fill: none; stroke: #1f9d55; }
+.overlay .cellsel { fill: #2f9ea626; stroke: var(--accent); }
+.overlay .drop { fill: #1f9d5522; stroke: #1f9d55; }
+.overlay .edge { stroke: var(--accent); stroke-linecap: round; opacity: 0.75; }
+.overlay .guide { fill: none; stroke: #2f9ea6; opacity: .45; }
 .overlay .flash { fill: #f0a20066; animation: blink .45s ease-in-out 4 alternate; } .overlay .flash.ln { fill: none; stroke: #f0a20066; }
 .overlay .flash.axis.ln { stroke: #e0301e99; } .overlay .flash.link.ln { stroke: #2f6fe099; } .overlay .flash.link { fill: #2f6fe066; }
 .overlay .flash.chain.ln { stroke: #2fae4f88; } .overlay .flash.chain { fill: #2fae4f55; }
 @keyframes blink { from { opacity: 1; } to { opacity: .1; } }
 .overlay .seld { fill: #2f9ea633; } .overlay .seld.ln { stroke: #2f9ea633; } .overlay rect.seld { fill: #2f9ea61f; }
-.overlay .box { fill: none; stroke: var(--accent); } .overlay .handle { fill: #fff; stroke: var(--accent); } .overlay .handle.bend { fill: var(--accent); stroke: #fff; } .overlay .band { fill: #0b6b7014; stroke: var(--accent); stroke-dasharray: 3 2; }
+.overlay .box { fill: none; stroke: var(--accent); } .overlay .handle { fill: #fff; stroke: var(--accent); } .overlay .handle.bend { fill: var(--accent); stroke: #fff; } .overlay .band { fill: #0b6b7014; stroke: var(--accent); stroke-dasharray: 3 2; } .overlay .band.erase { fill: #c0392b1f; stroke: #c0392b; }
 .overlay .warn { fill: none; stroke: var(--warn); } .overlay .note { font-family: "Segoe UI", sans-serif; font-weight: 600; fill: var(--accent-dark); }
 .inplace { position: absolute; height: auto; border: 1px solid var(--accent); border-radius: 2px; padding: 2px 4px; background: #fff; outline: none; resize: none; overflow: hidden; white-space: pre; box-sizing: border-box; }
 
@@ -123,6 +129,29 @@ dialog.settings { width: min(760px, 94vw); } .settings-grid { display: grid; gri
 label.check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; } label.check input { margin-top: 2px; } label.check small { display: block; color: var(--ink-2); } dialog.narrow { width: min(420px, 94vw); } dialog.narrow .field { grid-template-columns: 130px 1fr; }
 .entries { display: grid; gap: 8px; } .entry { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; } .entry p { margin: 3px 0 0; } .entry b { margin-right: 8px; } .entry .row { gap: 6px; }
 .library > input { width: 100%; height: 30px; } .library h3 { font-size: 13px; margin: 16px 0 8px; } .card.fragment { width: 148px; padding: 8px; grid-template-columns: minmax(0, 1fr); } .card.fragment span { overflow-wrap: anywhere; } .card.fragment .thumb { height: 78px; } .card.fragment .thumb svg { max-width: 104px; max-height: 70px; }
+.card.fragment.common { border-color: var(--accent-line); background: var(--accent-soft); }
+.tablewrap { max-height: 46vh; overflow: auto; margin-top: 12px; }
+table.reagents { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.reagents th, table.reagents td { border-bottom: 1px solid var(--line); padding: 4px 7px; text-align: left; white-space: nowrap; }
+table.reagents th { font-weight: 600; position: sticky; top: 0; background: #fff; }
+table.reagents tr.product td { color: var(--ink-2); }
+table.reagents input[type=number], table.reagents input[type=text] { height: 24px; }
+table.reagents td.n, table.reagents td.n input { text-align: right; }
+table.reagents td.n input { width: 5.5em; }
+table.reagents td.f { font-variant-numeric: tabular-nums; }
+table.reagents .quiet { color: var(--ink-3, #999); }
+/* the one box a row is worked out from stands out, so it is clear which number is yours and which followed */
+table.reagents input.given { border-color: var(--accent-line); background: var(--accent-soft); font-weight: 600; }
+/* the table styles gallery: a picture of each ready-made look, as a word processor shows them */
+button.gallery .preview { display: block; line-height: 0; }
+button.gallery .preview svg { border: 1px solid var(--line); border-radius: 2px; background: #fff; }
+.gallery-grid { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; padding: 6px; }
+.gallery-grid button.tile { display: flex; flex-direction: column; align-items: center; gap: 3px; width: auto; height: auto; padding: 5px; font-size: 11px; }
+.gallery-grid button.tile svg { border: 1px solid var(--line); border-radius: 2px; background: #fff; }
+.gallery-grid button.tile[aria-pressed=true] { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 2px 0 10px; }
+.chips label.chip { display: inline-flex; align-items: center; gap: 5px; width: auto; min-width: 0; height: auto; padding: 2px 0; text-align: left; border: 0; background: none; cursor: pointer; }
+p.hint { color: var(--ink-2); font-size: 13px; margin: 6px 0 2px; }
 .card.export { width: 300px; align-content: start; }
 #toast { position: fixed; left: 50%; bottom: 42px; translate: -50% 12px; background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 6px; opacity: 0; transition: .18s; pointer-events: none; z-index: 60; max-width: 80vw; } #toast.on { opacity: 1; translate: -50% 0; }
 #print { display: none; } #print svg { break-after: page; } #print svg:last-child { break-after: auto; }

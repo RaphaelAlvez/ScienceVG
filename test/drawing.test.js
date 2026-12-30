@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readAtomText } from '../src/core/chem.js';
 import { newDoc, addAtom, addBond, analyse, normalize, adjacency, setAtomText, problemOf, markRing, centreAtom, findRings } from '../src/core/model.js';
-import { cleanUp, extract, insert, straightenChain } from '../src/core/edit.js';
+import { cleanUp, extract, insert, straightenChain, spreadAtom } from '../src/core/edit.js';
 import { renderDoc, layoutLabel, letterAt, doubleSide } from '../src/core/render.js';
 
 const deg = (p, q) => Math.round(Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI);
@@ -156,7 +156,7 @@ test('the font check flags a caption in another font or size', async () => {
   assert.deepEqual(fontProblems(d).odd, [odd.id]);
 });
 
-test('clean up goes by the next reference each time: a ring, then a C=O, then an end atom', () => {
+test('clean up goes by the next reference each time: a ring, then a C=O', () => {
   const d = newDoc(), r = ring(d, 6), c = addAtom(d, 140, 100), o = addAtom(d, 150, 80);
   addBond(d, r[0], c.id);
   addBond(d, c.id, o.id, { order: 2 });
@@ -170,8 +170,38 @@ test('clean up goes by the next reference each time: a ring, then a C=O, then an
   while ((ref = cleanUp(d, null, { press }).ref).length !== 2) press++;
   assert.deepEqual(ref.sort(), [c.id, o.id].sort());
   assert.ok(Math.abs(d.atoms[c.id].y - d.atoms[o.id].y) < 1e-6, 'the C=O across');
-  assert.deepEqual(cleanUp(d, null, { press: press + 1 }).ref, [o.id]);
-  assert.ok(Math.abs(d.atoms[c.id].x - d.atoms[o.id].x) < 1e-6 && d.atoms[o.id].y < d.atoms[c.id].y, 'the O on top');
+  // the cycle never settles on an end atom: to work around one atom you select it (see the next test)
+  for (let p = 0; p < 12; p++) assert.notEqual(cleanUp(d, null, { press: p }).ref.length, 1);
+});
+
+test('clean up around one selected atom spreads its bonds and lays out the chains on them', () => {
+  const d = newDoc(), c = addAtom(d, 100, 100); // a central carbon with three chains at careless angles
+  const arms = [[0.2, 2], [1.1, 3], [2.4, 2]].map(([t, n]) => {
+    let from = c.id;
+    for (let i = 0; i < n; i++) {
+      const a = addAtom(d, 100 + (i + 1) * 14 * Math.cos(t + i * 0.3), 100 + (i + 1) * 14 * Math.sin(t + i * 0.3));
+      addBond(d, from, a.id);
+      from = a.id;
+    }
+    return from;
+  });
+  const marks = spreadAtom(d, c.id);
+  assert.deepEqual(marks.ref, [c.id]);
+  assert.equal(marks.link.length, 3, 'all three bonds of the centre can move');
+  const away = id => Math.atan2(d.atoms[id].y - 100, d.atoms[id].x - 100) * 180 / Math.PI;
+  const dirs = Object.values(d.bonds).filter(b => b.a === c.id || b.b === c.id).map(b => away(b.a === c.id ? b.b : b.a)).sort((p, q) => p - q);
+  for (let i = 0; i < 3; i++) { // 120° apart, and every one on a multiple of 15°
+    const gap = ((dirs[(i + 1) % 3] - dirs[i] + 360) % 360);
+    assert.ok(Math.abs(gap - 120) < 1e-6, `bonds 120° apart, not ${gap}`);
+    assert.ok(Math.abs(dirs[i] / 15 - Math.round(dirs[i] / 15)) < 1e-6);
+  }
+  for (const end of arms) { // the chains beyond follow the 30° directions too
+    const t = away(end);
+    assert.ok(Object.keys(d.atoms).length === 8 && Number.isFinite(t));
+  }
+  const steps = Object.values(d.bonds).map(b => Math.atan2(d.atoms[b.b].y - d.atoms[b.a].y, d.atoms[b.b].x - d.atoms[b.a].x) * 12 / Math.PI);
+  for (const s of steps) assert.ok(Math.abs(s - Math.round(s)) < 1e-6, 'every bond on a multiple of 15°');
+  assert.equal(spreadAtom(d, arms[0]), null, 'an end atom has nothing to spread');
 });
 
 test('straightening keeps the drawing: a ring bond goes upright or across, odd side chains turn to 30° steps', () => {

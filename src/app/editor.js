@@ -6,11 +6,12 @@ import { transform, followHosts, withGroups, DEG, respot } from '../core/edit.js
 import { placeCompounds } from '../core/compounds.js';
 import { renderDoc, bounds } from '../core/render.js';
 import { arrowMiddle } from '../core/arrow.js';
+import { edgeHit } from '../core/table.js';
 import { Gesture } from './gesture.js';
 import { middle, rotation } from './geometry.js';
 import { hitTest } from './hit-testing.js';
 import { overlayMarkup } from './overlay.js';
-import { editAtomLabel, editCaption, editArrowText, editBracketText } from './text-box.js';
+import { editAtomLabel, editCaption, editArrowText, editBracketText, editTableCell } from './text-box.js';
 
 const PX = 96 / 72;        // screen pixels per point at 100 %
 const CLICK_LIMIT = 4;     // a press that moves less than this many pixels is a click
@@ -20,7 +21,8 @@ export class Editor extends EventTarget {
   doc = newDoc();
   sel = new Set();         // ids of selected atoms, bonds and objects
   hover = null;            // what the pointer is on: { type, id }
-  tool = { t: 'bond', order: 1, type: 'plain' }; // t = tool id, the rest are its options
+  cells = null;            // cells taken hold of inside a table: { id, keys: ['row,col'…] }
+  tool = { t: 'select' }; // t = tool id, the rest are its options
   undoStack = [];
   redoStack = [];
   zoom = 1.5;
@@ -196,7 +198,23 @@ export class Editor extends EventTarget {
   scope() { return this.sel.size ? this.full() : this.everything(); }
   /** Selected things of one kind: 'atoms', 'bonds' or 'objects'. */
   selected(kind) { return [...this.sel].map(id => this.doc[kind][id]).filter(Boolean); }
-  select(ids) { this.sel = withGroups(this.doc, [...ids].filter(id => this.has(id))); this.drawOverlay(); this.emit('select'); }
+  select(ids) { this.cells = null; this.sel = withGroups(this.doc, [...ids].filter(id => this.has(id))); this.drawOverlay(); this.emit('select'); }
+  /** The line between two columns or rows of the selected table that the pointer is on, ready to be dragged. */
+  tableEdgeAt(p) {
+    if (this.sel.size !== 1 || this.toolDef?.id !== 'select') return null;
+    const t = this.doc.objects[[...this.sel][0]];
+    if (t?.type !== 'table') return null;
+    const edge = edgeHit(t, p, 4 / this.k);
+    return edge && { ...edge, id: t.id };
+  }
+
+  /** The table whose cells are held, and those cells, once both still exist. */
+  cellsHeld() {
+    const t = this.cells && this.doc.objects[this.cells.id];
+    if (!t || t.type !== 'table' || !this.sel.has(t.id)) return null;
+    const keys = this.cells.keys.filter(k => { const [r, c] = k.split(',').map(Number); return r < t.rows.length && c < t.cols.length; });
+    return keys.length ? { table: t, keys } : null;
+  }
   selectAll() { this.setTool({ t: 'select' }); this.select(this.everything()); }
   selectMolecule(id, add = false) {
     const atom = this.doc.atoms[id] ? id : this.doc.bonds[id].a;
@@ -320,7 +338,12 @@ export class Editor extends EventTarget {
     this.pointer = p;
     if (!g) {
       const hover = this.probe(p);
-      if (hover?.id !== this.hover?.id) { this.hover = hover; this.drawOverlay(); }
+      const edge = this.tableEdgeAt(p);
+      const moved = hover?.id !== this.hover?.id || `${edge?.kind}${edge?.index}` !== `${this.edgeHover?.kind}${this.edgeHover?.index}`;
+      this.hover = hover;
+      this.edgeHover = edge;
+      this.svg.style.cursor = edge ? (edge.kind === 'col' ? 'col-resize' : 'row-resize') : (this.toolDef?.cursor || '');
+      if (moved) this.drawOverlay();
       this.emit('pointer');
       return;
     }
@@ -381,6 +404,7 @@ export class Editor extends EventTarget {
   editArrowText(id, side) { editArrowText(this, id, side); }
   /** Type the subscript (which = 'sub') or superscript ('sup') of brackets. */
   editBracketText(id, which) { editBracketText(this, id, which); }
+  editTableCell(id, row, col) { editTableCell(this, id, row, col); }
 
   /* =================== arrange =================== */
   turn(degrees) {

@@ -6,9 +6,51 @@ import { COMPOUND_KINDS, nextCompoundNumber } from '../core/compounds.js';
 import { PRESETS, components, setAtomText, fillRing, ringsWithin, analyse, addObject, pageTop, PAGE_GAP, findBond, markRing, ringFill, kekulize, adjacency } from '../core/model.js';
 import * as edit from '../core/edit.js';
 import { splitArrow, ellipseToArrows } from '../core/arrow.js';
-import { bounds, labelVisible, mustShowC } from '../core/render.js';
+import * as reaction from '../core/reaction.js';
+import { bounds, labelVisible, mustShowC, textWidth } from '../core/render.js';
+import { blankTable, tableGrid, fixBox, cellHit, addRow, addCol, removeRow, removeCol, partAt, clearPart, setLook, setBorders, lookAt, TABLE_STYLES, applyStyle, styleOf } from '../core/table.js';
 import { hillText, elementColor } from '../core/chem.js';
 import { captionStyle, setCaptionStyle, toggleCaptionFormat } from './caption-style.js';
+import { autoFit } from './table-fit.js';
+
+/** The one table in hand: selected, or under the pointer. */
+const tableInHand = app => {
+  const { doc, sel, hover } = app.editor;
+  const picked = [...sel].filter(id => doc.objects[id]?.type === 'table');
+  if (picked.length === 1) return doc.objects[picked[0]];
+  return hover && doc.objects[hover.id]?.type === 'table' ? doc.objects[hover.id] : null;
+};
+/** Change that table as one undo step, telling the change which cell the menu was opened on, when it is known. */
+/** Is this true of every cell taken hold of? Used for the pressed state of the cell buttons. */
+const onEveryCell = (app, test) => {
+  const held = app.editor.cellsHeld();
+  return !!held && held.keys.every(key => { const [r, c] = key.split(',').map(Number); return test(lookAt(held.table, r, c)); });
+};
+/** Change the cells taken hold of, as one undo step. */
+const withCells = (app, fn) => {
+  const held = app.editor.cellsHeld();
+  if (!held) return false;
+  app.editor.change(doc => fn(doc.objects[held.table.id], held.keys));
+};
+const at = (v, fallback) => (v === undefined || v === '' ? fallback : +v); // no argument means the end of the table
+const withTable = (app, fn) => {
+  const t = tableInHand(app);
+  if (!t) return false;
+  app.editor.change(doc => fn(doc.objects[t.id]));
+};
+
+/** The arrow a reaction command works from: the selected one, the one under the pointer, or the only one drawn. */
+const arrowFor = app => {
+  const { doc, sel, hover } = app.editor, isArrow = id => doc.objects[id]?.type === 'arrow';
+  const picked = [...sel].filter(isArrow);
+  if (picked.length === 1) return picked[0];
+  if (hover && isArrow(hover.id)) return hover.id;
+  const all = Object.values(doc.objects).filter(o => o.type === 'arrow');
+  return all.length === 1 ? all[0].id : null;
+};
+
+/** The selected atoms that show a label, the only ones a round highlight means anything for. */
+const labelledAtoms = app => [...app.editor.full()].map(id => app.editor.doc.atoms[id]).filter(a => a && (a.label || a.el !== 'C'));
 import { contract, expand } from './abbreviation-commands.js';
 
 const hasSelection = app => app.editor.sel.size > 0;
@@ -70,7 +112,7 @@ export const commands = [
   { id: 'edit.cut', name: 'Cut', icon: 'cut', enabled: hasSelection, run: app => copy(app, true) },
   { id: 'edit.copy', name: 'Copy', icon: 'copy', enabled: hasSelection, run: app => copy(app, false) },
   { id: 'edit.copyAs', name: 'Copy as', icon: 'copy-as', run: (app, kind) => app.files.copyAs(kind || 'png') },
-  { id: 'file.exportChemDraw', name: 'Export to ChemDraw', icon: 'ring-a', run: app => app.files.export('chemdraw') },
+  { id: 'file.exportCdxml', name: 'Export as CDXML', icon: 'ring-a', run: app => app.files.export('cdxml') },
   { id: 'file.exportPowerPoint', name: 'Export to PowerPoint', icon: 'slides', run: app => app.files.export('pptx') },
   { id: 'edit.paste', name: 'Paste', icon: 'paste', run: app => app.files.paste() },
   { id: 'edit.selectAll', name: 'Select all', icon: 'all', run: app => app.editor.selectAll() },
@@ -84,7 +126,16 @@ export const commands = [
   },
   {
     id: 'edit.delete', name: 'Delete', icon: 'trash', enabled: hasSelection,
-    run({ editor }) { // the selection, or whatever is under the pointer
+    run({ editor }) { // cells taken hold of first, then the selection, then whatever is under the pointer
+      const held = editor.cellsHeld();
+      if (held) return editor.change(doc => {
+        const t = doc.objects[held.table.id];
+        for (const key of held.keys) {
+          const [r, c] = key.split(',').map(Number);
+          t.cells[r][c] = '';
+          clearPart(t, r, c);
+        }
+      });
       const ids = new Set(editor.sel.size ? editor.sel : editor.hover ? [editor.hover.id] : []);
       if (ids.size) editor.change(doc => edit.removeIds(doc, ids));
     },
@@ -116,6 +167,134 @@ export const commands = [
       if (atoms.length && (own || !extra?.button)) editor.change(doc => atoms.forEach(id => setAtomText(doc, id, label)));
       else editor.setTool({ t: 'atom', el: label });
     },
+  },
+  {
+    id: 'insert.table', name: 'Table', icon: 'table',
+    run(app) { // a small empty table in the middle of the view, with a heading row, ready to be typed into
+      const { editor } = app, c = editor.viewCentre(), t = blankTable(0, 0, 3, 4, { size: editor.doc.style.fontSize });
+      const { w, h } = tableGrid(t);
+      Object.assign(t, { x1: Math.round(c.x - w / 2), y1: Math.round(c.y - h / 2) });
+      fixBox(t);
+      const id = editor.change(doc => addObject(doc, { ...t, w: doc.style.lineWidth, color: editor.color }).id);
+      editor.select([id]);
+      editor.editTableCell(id, 0, 0);
+    },
+  },
+  {
+    id: 'table.addRow', name: 'Row below', icon: 'row-add',
+    enabled: app => !!tableInHand(app), run: (app, where) => withTable(app, t => addRow(t, at(where, t.rows.length - 1) + 1)),
+  },
+  {
+    id: 'table.addCol', name: 'Column after', icon: 'col-add',
+    enabled: app => !!tableInHand(app), run: (app, where) => withTable(app, t => addCol(t, at(where, t.cols.length - 1) + 1)),
+  },
+  {
+    id: 'table.removeRow', name: 'Delete row', icon: 'minus',
+    enabled: app => (tableInHand(app)?.rows.length ?? 0) > 1, run: (app, where) => withTable(app, t => removeRow(t, at(where, t.rows.length - 1))),
+  },
+  {
+    id: 'table.removeCol', name: 'Delete column', icon: 'minus',
+    enabled: app => (tableInHand(app)?.cols.length ?? 0) > 1, run: (app, where) => withTable(app, t => removeCol(t, at(where, t.cols.length - 1))),
+  },
+  {
+    // the drawing in a cell comes back onto the page, beside the table, where it can be worked on again
+    id: 'table.liftPart', name: 'Take the drawing out', icon: 'open',
+    enabled: app => { const t = tableInHand(app), cell = t && app.editor.lastPoint && cellHit(t, app.editor.lastPoint); return !!cell && !!partAt(t, cell.row, cell.col); },
+    run(app) {
+      const t = tableInHand(app), cell = cellHit(t, app.editor.lastPoint);
+      const part = partAt(t, cell.row, cell.col);
+      const ref = app.editor.change(doc => {
+        const table = doc.objects[t.id], box = tableGrid(table);
+        const b = bounds(part);
+        const ids = edit.insert(doc, part, table.x1 + box.w + table.size - b[0], table.y1 - b[1]);
+        clearPart(table, cell.row, cell.col);
+        return ids;
+      });
+      app.editor.select(ref);
+    },
+  },
+  {
+    id: 'table.rules', name: rules => ({ book: 'Three rules', grid: 'Every cell', rows: 'Every row', none: 'No rules' })[rules] || 'Rules',
+    icon: 'table', enabled: app => !!tableInHand(app),
+    active: (app, rules) => tableInHand(app)?.rules === rules,
+    run: (app, rules) => withTable(app, t => { t.rules = rules; }),
+  },
+  {
+    // the ready-made looks, as the gallery offers them: rules, shaded headings and shaded rows together
+    id: 'table.style', name: id => TABLE_STYLES.find(s => s.id === id)?.name || 'Style',
+    icon: 'table', enabled: app => !!tableInHand(app),
+    active: (app, id) => styleOf(tableInHand(app) || {}) === id,
+    run: (app, id) => withTable(app, t => applyStyle(t, id)),
+  },
+  {
+    id: 'cell.align', name: how => `Line up ${how === 'center' ? 'down the middle' : how === 'right' ? 'on the right' : 'on the left'}`,
+    icon: how => how === 'center' ? 'center' : how === 'right' ? 'right' : 'left',
+    enabled: app => !!app.editor.cellsHeld(),
+    active: (app, how) => onEveryCell(app, look => look.align === how),
+    run: (app, how) => withCells(app, (t, keys) => setLook(t, keys, 'align', how)),
+  },
+  {
+    id: 'cell.bold', name: 'Bold', icon: 'bold',
+    enabled: app => !!app.editor.cellsHeld(),
+    active: app => onEveryCell(app, look => look.bold === true),
+    run(app) {
+      const on = onEveryCell(app, look => look.bold === true);
+      withCells(app, (t, keys) => setLook(t, keys, 'bold', on ? undefined : true));
+    },
+  },
+  {
+    id: 'cell.italic', name: 'Italic', icon: 'italic',
+    enabled: app => !!app.editor.cellsHeld(),
+    active: app => onEveryCell(app, look => look.italic === true),
+    run(app) {
+      const on = onEveryCell(app, look => look.italic === true);
+      withCells(app, (t, keys) => setLook(t, keys, 'italic', on ? undefined : true));
+    },
+  },
+  {
+    id: 'cell.fill', name: 'Shade the cells', icon: 'fill',
+    enabled: app => !!app.editor.cellsHeld(),
+    run: (app, value) => withCells(app, (t, keys) => setLook(t, keys, 'fill', value || undefined)),
+  },
+  {
+    id: 'cell.color', name: 'Colour of the writing', icon: 'color',
+    enabled: app => !!app.editor.cellsHeld(),
+    run: (app, value) => withCells(app, (t, keys) => setLook(t, keys, 'color', value || undefined)),
+  },
+  {
+    // the borders a spreadsheet offers: every cell of the block, round the outside of it, or one side of it
+    id: 'cell.border',
+    name: how => ({ all: 'Every cell', outside: 'Outside', thick: 'Thick outside', none: 'No borders',
+      top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' })[how] || 'Borders',
+    icon: 'table', enabled: app => !!app.editor.cellsHeld(),
+    run: (app, how) => withCells(app, (t, keys) => setBorders(t, keys, how)),
+  },
+  {
+    id: 'cell.plain', name: 'Clear the styling', icon: 'erase',
+    enabled: app => !!app.editor.cellsHeld(),
+    run: app => withCells(app, (t, keys) => { for (const what of ['align', 'bold', 'italic', 'fill', 'color', 'edges', 'heavy']) setLook(t, keys, what, undefined); }),
+  },
+  {
+    // 'table.align center' lines every column up; 'table.align center 2' only the third one
+    id: 'table.align', name: v => `Line up ${String(v).split(' ')[0] === 'center' ? 'down the middle' : String(v).split(' ')[0] === 'right' ? 'on the right' : 'on the left'}`,
+    icon: 'align-left', enabled: app => !!tableInHand(app),
+    active: (app, v) => { const [how, col] = String(v).split(' '); const t = tableInHand(app); return !!t && (col === undefined ? t.align.every(a => a === how) : t.align[+col] === how); },
+    run: (app, v) => { const [how, col] = String(v).split(' '); withTable(app, t => { if (col === undefined) t.align = t.align.map(() => how); else t.align[+col] = how; }); },
+  },
+  {
+    id: 'table.size', name: by => +by > 0 ? 'Bigger text' : 'Smaller text', icon: by => +by > 0 ? 'plus' : 'minus',
+    enabled: app => !!tableInHand(app),
+    run: (app, by) => withTable(app, t => { t.size = Math.min(48, Math.max(3, t.size * (+by > 0 ? 1.15 : 1 / 1.15))); t.pad = t.size * 0.45; autoFit(t); }),
+  },
+  {
+    id: 'table.heading', name: 'Heading row', icon: 'bold',
+    enabled: app => !!tableInHand(app), active: app => (tableInHand(app)?.head ?? 0) > 0,
+    run: app => withTable(app, t => { t.head = t.head ? 0 : 1; }),
+  },
+  {
+    id: 'table.fit', name: 'Auto resize', icon: 'full',
+    enabled: app => !!tableInHand(app),
+    run: app => withTable(app, autoFit),
   },
   { id: 'atom.edit', name: 'Type a label', icon: 'text', run: ({ editor }) => { const { atoms } = editor.targets(); if (!atoms.length) return false; editor.editAtom(atoms[0], atoms); } },
   {
@@ -200,6 +379,20 @@ export const commands = [
       const { editor } = app, { doc } = editor, last = editor.lastCleanUp, again = last && last.doc === JSON.stringify(doc), press = again ? last.press + 1 : 0;
       const full = editor.sel.size ? editor.full() : null, bonds = full ? [...full].filter(id => doc.bonds[id]) : [];
       const options = { ...app.settings.get('cleanUp'), press, ...(again && { odd: last.odd }) };
+      const arrows = full ? [...full].filter(id => doc.objects[id]?.type === 'arrow') : [];
+      if (arrows.length === 1) { // an arrow in the selection: the whole reaction is laid out and lined up on it
+        const trial = JSON.parse(JSON.stringify(doc));
+        if (reaction.tidyReaction(trial, arrows[0], options)) return editor.flash(editor.change(d => reaction.tidyReaction(d, arrows[0], options)));
+      }
+      const picked = full ? [...full].filter(id => doc.atoms[id]) : [];
+      if (!bonds.length && picked.length === 1) { // one atom: spread its bonds and lay out the chains on them
+        const trial = JSON.parse(JSON.stringify(doc));
+        if (edit.spreadAtom(trial, picked[0], options)) {
+          const ref = editor.change(d => edit.spreadAtom(d, picked[0], options));
+          editor.lastCleanUp = { doc: JSON.stringify(editor.doc), press, odd: again ? last.odd : false }; // so a metal cycles through its shapes
+          return editor.flash(ref);
+        }
+      }
       if (bonds.length === 1 && [...full].every(id => doc.bonds[id] || doc.atoms[id] && (doc.bonds[bonds[0]].a === id || doc.bonds[bonds[0]].b === id) || doc.objects[id])) {
         options.refBond = [doc.bonds[bonds[0]].a, doc.bonds[bonds[0]].b]; // one bond: Clean up goes by it
       } else if (bonds.length > 1) { // a chain, part of a molecule: only that is put at good angles
@@ -221,6 +414,27 @@ export const commands = [
       const ref = editor.change(d => edit.cleanUp(d, full, options));
       editor.lastCleanUp = { doc: JSON.stringify(editor.doc), press: options.press, odd: press === 0 ? !!ref?.odd : last.odd }; // the next Clean up in a row goes on from here
       if (ref) editor.flash(ref); // what Clean up went by
+    },
+  },
+  {
+    id: 'atom.attach', name: 'Attachment point', icon: 'attach',
+    enabled: app => app.editor.targets().atoms.some(id => !app.editor.doc.atoms[id].label),
+    run(app) {
+      const ids = app.editor.targets().atoms.filter(id => !app.editor.doc.atoms[id].label);
+      if (!ids.length) return app.ui.toast('Choose an atom with no label first: the wavy line takes its place.');
+      const on = ids.some(id => !app.editor.doc.atoms[id].attach);
+      app.editor.change(doc => ids.forEach(id => { if (on) doc.atoms[id].attach = true; else delete doc.atoms[id].attach; }));
+    },
+  },
+  {
+    id: 'structure.reaction', name: 'Select reaction', icon: 'reaction',
+    enabled: app => !!arrowFor(app),
+    run(app) {
+      const id = arrowFor(app);
+      if (!id) return app.ui.toast('Select a reaction arrow first.');
+      const ids = reaction.reactionIds(app.editor.doc, id);
+      if (!ids || ids.length <= 1) return app.ui.toast('There is nothing before or after this arrow.');
+      app.editor.select(ids);
     },
   },
   {
@@ -324,6 +538,17 @@ export const commands = [
       if (!atoms.length) return ui.toast(editor.sel.size ? 'No atoms are selected.' : 'Draw a structure first.');
       editor.change(doc => atoms.forEach(id => { doc.atoms[id].color = elementColor(doc.atoms[id]); }));
       ui.refresh();
+    },
+  },
+  {
+    id: 'style.roundHighlight', name: 'Round on labels', icon: 'shape-circle',
+    active: app => { const a = labelledAtoms(app); return a.length > 0 && a.every(x => x.hlRound); },
+    enabled: app => labelledAtoms(app).length > 0,
+    run(app) {
+      const ids = labelledAtoms(app).map(a => a.id);
+      if (!ids.length) return app.ui.toast('Select an atom with a label first.');
+      const on = ids.some(id => !app.editor.doc.atoms[id].hlRound);
+      app.editor.change(doc => ids.forEach(id => { if (on) doc.atoms[id].hlRound = true; else delete doc.atoms[id].hlRound; }));
     },
   },
   { id: 'style.outlineHighlights', name: 'Draw highlights as outlines', icon: 'outline', active: app => app.editor.doc.style.highlightStyle !== 'solid', run: app => app.editor.change(doc => { doc.style.highlightStyle = doc.style.highlightStyle === 'solid' ? 'outline' : 'solid'; }) },

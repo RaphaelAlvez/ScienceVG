@@ -188,6 +188,27 @@ export function toMolfile(part, title = '') {
     ...props, 'M  END'].join('\n');
 }
 
+/**
+ * A V3000 Molfile. The same chemistry as toMolfile, in the newer block form, which has no 999-atom limit
+ * and writes charges, isotopes and radicals on the atom line instead of in a property block.
+ */
+export function toMolfileV3000(part, title = '') {
+  const atoms = Object.values(part.atoms), index = new Map(atoms.map((a, i) => [a.id, i + 1]));
+  const bonds = Object.values(part.bonds), L = part.style.bondLength || 14.4;
+  const cfg = b => ({ wedge: 1, wavy: 2, hash: 3 }[b.type] || 0);
+  const atomLine = a => `M  V30 ${index.get(a.id)} ${a.el === '*' ? 'R#' : a.el}`
+    + ` ${(a.x / L * 1.5).toFixed(4)} ${(-a.y / L * 1.5).toFixed(4)} 0 0`
+    + (a.charge ? ` CHG=${a.charge}` : '') + (a.isotope ? ` MASS=${a.isotope}` : '')
+    + (a.radical ? ` RAD=${a.radical === 2 ? 1 : 2}` : '');
+  const bondLine = (b, i) => `M  V30 ${i + 1} ${orderOf(b) === 1.5 ? 4 : Math.min(3, orderOf(b))} ${index.get(b.a)} ${index.get(b.b)}`
+    + (cfg(b) ? ` CFG=${cfg(b)}` : '');
+  return [title, '  ScienceVG', '', '  0  0  0  0  0  0  0  0  0  0999 V3000',
+    'M  V30 BEGIN CTAB', `M  V30 COUNTS ${atoms.length} ${bonds.length} 0 0 0`,
+    'M  V30 BEGIN ATOM', ...atoms.map(atomLine), 'M  V30 END ATOM',
+    ...(bonds.length ? ['M  V30 BEGIN BOND', ...bonds.map(bondLine), 'M  V30 END BOND'] : []),
+    'M  V30 END CTAB', 'M  END'].join('\n');
+}
+
 /** Formula and masses of the drawn structure: { formula, weight, exact }. */
 export function formulaOf(doc, ids = null) {
   const r = analyse(doc, ids ? [...ids] : null);

@@ -144,7 +144,8 @@ const opacityOf = c => /^#[0-9a-f]{8}$/i.test(c || '') ? Math.round(parseInt(c.s
 const swatch = (c, choose) => h('button', { style: `--c:${c}`, title: c, ariaLabel: 'Colour ' + c, onclick: () => choose(c) });
 
 /**
- * A table of colours. `none` is the label of the button that clears the colour; leave it out if there is none. `actions`: [{ label, icon, checked, run }].
+ * A table of colours. `none` is the label of the button that clears the colour; leave it out if there is none.
+ * `actions`: [{ label, icon, checked, disabled, title, run }].
  * `value` is the current colour: moving the opacity slider applies it again with the new opacity.
  */
 export function colorPanel(choose, { none, colors = INK, actions = [], value = null } = {}) {
@@ -160,7 +161,7 @@ export function colorPanel(choose, { none, colors = INK, actions = [], value = n
     h('label', { className: 'opacity', title: 'Lower it to see through the colour' }, 'Opacity',
       h('input', { type: 'range', min: 10, max: 100, step: 5, value: opacity, oninput: e => { opacity = +e.target.value; shown.textContent = opacity + '%'; }, onchange: () => { if (value) pick(value); } }), shown),
     ...(actions.length ? [h('hr')] : []),
-    ...actions.map(a => h('button', { className: 'wide', ...(a.checked === undefined ? {} : { ariaPressed: String(a.checked) }), html: `${icon(a.icon)}<span>${esc(a.label)}</span><span class="tick">${a.checked ? '✓' : ''}</span>`, onclick: a.run })));
+    ...actions.map(a => h('button', { className: 'wide', disabled: !!a.disabled, ...(a.title ? { title: a.title } : {}), ...(a.checked === undefined ? {} : { ariaPressed: String(a.checked) }), html: `${icon(a.icon)}<span>${esc(a.label)}</span><span class="tick">${a.checked ? '✓' : ''}</span>`, onclick: a.run })));
 }
 export function colorMenu(anchor, choose, options = {}) {
   const actions = options.actions?.map(a => ({ ...a, run: () => { closeMenu(); a.run(); } }));
@@ -168,7 +169,17 @@ export function colorMenu(anchor, choose, options = {}) {
 }
 /** What the colour and highlight menus offer besides colours. */
 export const inkActions = app => [{ label: 'Colour by element', icon: 'element', run: () => app.run('style.colorByElement') }];
-export const highlightActions = app => [{ label: 'Draw as outline', icon: 'outline', checked: app.registry.action('style.outlineHighlights').active(app), run: () => app.run('style.outlineHighlights') }];
+export const highlightActions = app => {
+  const round = app.registry.action('style.roundHighlight');
+  return [
+    { label: 'Draw as outline', icon: 'outline', checked: app.registry.action('style.outlineHighlights').active(app), run: () => app.run('style.outlineHighlights') },
+    { // always shown, so it can be found: greyed out until an atom with a label is selected
+      label: round.name, icon: round.icon, checked: round.active(app), disabled: !round.enabled(app),
+      title: round.enabled(app) ? 'A circle that fits the label, instead of a rounded box' : 'Select an atom that shows a label first',
+      run: () => app.run(round.id),
+    },
+  ];
+};
 
 /* =================== periodic table =================== */
 /** [first atomic number, last, row, column of the first]. Lanthanides and actinides sit in two rows below. */

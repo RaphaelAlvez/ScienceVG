@@ -1,7 +1,8 @@
 // Screen-only marks drawn over the page: selection, handles, hover, warnings. Never part of the saved file.
-import { problems, fontProblems } from '../core/model.js';
-import { objectBox, delocalShape } from '../core/render.js';
+import { problems, fontProblems, adjacency } from '../core/model.js';
+import { objectBox, delocalShape, markSpots, layoutLabel } from '../core/render.js';
 import { arrowCurve, arrowPath } from '../core/arrow.js';
+import { tableGrid } from '../core/table.js';
 
 export function overlayMarkup(editor) {
   const { doc, k, gesture, hover } = editor;
@@ -41,6 +42,37 @@ export function overlayMarkup(editor) {
     out.push(`<line class="box" x1="${host.x}" y1="${host.y}" x2="${(x0 + x1) / 2}" y2="${(y0 + y1) / 2}" ${thin}/>`);
   }
 
+  // A line between a table and the arrow it was made from, whichever of the two is selected.
+  for (const o of Object.values(doc.objects)) {
+    const tie = o.type === 'table' && o.link && doc.objects[o.link];
+    if (!tie || (!editor.sel.has(o.id) && !editor.sel.has(tie.id))) continue;
+    const [x0, y0, x1] = objectBox(o, doc);
+    out.push(`<line class="link" x1="${(tie.x1 + tie.x2) / 2}" y1="${(tie.y1 + tie.y2) / 2}" x2="${(x0 + x1) / 2}" y2="${y0}" ${thin} stroke-dasharray="${5 / k} ${4 / k}"/>`);
+  }
+
+  // The cells taken hold of inside a table, and the cell a structure being dragged would land in.
+  const held = editor.cellsHeld?.();
+  if (held) {
+    const { xs, ys } = tableGrid(held.table);
+    for (const key of held.keys) {
+      const [r, c] = key.split(',').map(Number);
+      out.push(`<rect class="cellsel" x="${xs[c]}" y="${ys[r]}" width="${xs[c + 1] - xs[c]}" height="${ys[r + 1] - ys[r]}" ${thin}/>`);
+    }
+  }
+  // the line between two columns or rows lights up when the pointer is on it, to say it can be dragged
+  const onEdge = (!gesture && editor.edgeHover) || (gesture?.edge && { ...gesture.edge });
+  const edgeOf = onEdge && doc.objects[onEdge.id];
+  if (edgeOf) {
+    const { xs, ys } = tableGrid(edgeOf), i = onEdge.index + 1;
+    const [x1, y1, x2, y2] = onEdge.kind === 'col' ? [xs[i], ys[0], xs[i], ys[ys.length - 1]] : [xs[0], ys[i], xs[xs.length - 1], ys[i]];
+    out.push(`<line class="edge" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${3 / k}"/>`);
+  }
+  const drop = gesture?.dropCell, into = drop && doc.objects[drop.id];
+  if (into) {
+    const { xs, ys } = tableGrid(into);
+    out.push(`<rect class="drop" x="${xs[drop.col]}" y="${ys[drop.row]}" width="${xs[drop.col + 1] - xs[drop.col]}" height="${ys[drop.row + 1] - ys[drop.row]}" stroke-width="${2 / k}"/>`);
+  }
+
   // Selection box with its resize and rotate handles.
   if (editor.sel.size && !gesture?.hideBox) {
     const box = !editor.lineSel() && editor.selBox(), q = 4 / k, pad = 5 / k;
@@ -58,11 +90,22 @@ export function overlayMarkup(editor) {
 
   // What the next click would act on.
   if (hover && !gesture) {
-    if (hover.type === 'deloc') { if (!editor.sel.has(hover.id)) mark(hover.id, 'hov' + (editor.toolDef?.deletes ? ' del' : '')); }
+    if (hover.type === 'mark') markLink(hover);
+    else if (hover.type === 'deloc') { if (!editor.sel.has(hover.id)) mark(hover.id, 'hov' + (editor.toolDef?.deletes ? ' del' : '')); }
     else if (hover.type === 'ring') out.push(`<polygon class="hov" points="${hover.atoms.map(i => `${doc.atoms[i].x},${doc.atoms[i].y}`).join(' ')}"/>`);
     else if (!editor.picked().has(hover.id)) mark(hover.id, 'hov' + (editor.toolDef?.deletes ? ' del' : ''));
   }
-  if (gesture?.polygon) out.push(`<polygon class="band" points="${gesture.polygon.map(p => p.x + ',' + p.y).join(' ')}" ${thin}/>`);
+  if (gesture?.mark) markLink(gesture.mark); // while it is being dragged
+  /** A dot, lone pair or charge: a ring at the spot, and a line back to its atom when it was placed freely. */
+  function markLink({ id, index }) {
+    const a = doc.atoms[id];
+    if (!a) return;
+    const adj = adjacency(doc), spot = markSpots(doc, a, adj[id], layoutLabel(doc, a, adj[id]))[index];
+    if (!spot) return;
+    out.push(`<circle class="spot" cx="${spot.x}" cy="${spot.y}" r="${doc.style.fontSize * 0.34}" ${thin}/>`);
+    if (spot.free) out.push(`<line class="spot" x1="${a.x}" y1="${a.y}" x2="${spot.x}" y2="${spot.y}" ${thin}/>`);
+  }
+  if (gesture?.polygon) out.push(`<polygon class="band${gesture.erasing ? ' erase' : ''}" points="${gesture.polygon.map(p => p.x + ',' + p.y).join(' ')}" ${thin}/>`);
   const guide = gesture?.guide; // faintly, the circle or line an end slides along
   if (guide?.r) out.push(`<circle class="guide" cx="${guide.cx}" cy="${guide.cy}" r="${guide.r}" stroke-width="${1 / k}" stroke-dasharray="${4 / k} ${3 / k}"/>`);
   else if (guide) { const dx = guide.x2 - guide.x1, dy = guide.y2 - guide.y1, l = Math.hypot(dx, dy) || 1, e = 4000 / k; out.push(`<line class="guide" x1="${guide.x1 - dx / l * e}" y1="${guide.y1 - dy / l * e}" x2="${guide.x2 + dx / l * e}" y2="${guide.y2 + dy / l * e}" stroke-width="${1 / k}" stroke-dasharray="${4 / k} ${3 / k}"/>`); }

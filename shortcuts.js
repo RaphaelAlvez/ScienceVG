@@ -8,6 +8,10 @@
 //          'atom.label OMe' sets a label, 'bond.set wedge' a bond type, 'bond.single' picks the single bond tool.
 //          Any label works, including every abbreviation in the abbreviations/ folder: 'Shift+G': 'atom.label Boc'
 //
+// Two letters typed quickly (under half a second) on the same atom make a two-letter element without being
+// listed here: p then t gives Pt, m then n gives Mn, t then i gives Ti. What the first letter did on its own is
+// taken back, so the pair is one step to undo.
+//
 // Paste (Ctrl+V) is missing here because the browser handles it.
 // Press F1 in the program to see the result. Plugins can add shortcuts too, with app.addShortcut().
 export default {

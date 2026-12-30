@@ -1,5 +1,5 @@
-// Objects embedded by Office: ChemDraw drawings pasted into Word are stored as OLE objects, which hold
-// an ordinary ChemDraw .cdx file in a stream called CONTENTS. Two wrappings are read here:
+// Objects embedded by Office: a chemical drawing pasted into Word is stored as an OLE object, which holds
+// an ordinary .cdx file in a stream called CONTENTS. Two wrappings are read here:
 //   - Word's Rich Text on the clipboard, where each object is written as hex digits in {\*\objdata ...},
 //     an "OLE 1" header followed by a compound file;
 //   - the compound files themselves, as found in word/embeddings/*.bin inside .docx files.
@@ -38,16 +38,16 @@ export function readCompoundFile(bytes) {
   return streams;
 }
 
-/** The .cdx file inside a compound file, or null if it holds no ChemDraw drawing. */
-export function chemDrawInCompoundFile(bytes) {
+/** The .cdx file inside a compound file, or null if it holds no chemical drawing. */
+export function cdxInCompoundFile(bytes) {
   try {
     const cdx = readCompoundFile(bytes).get('CONTENTS');
     return cdx && isCDX(cdx) ? cdx : null;
   } catch { return null; }
 }
 
-/** Every ChemDraw drawing embedded in Rich Text, as .cdx files, in order. */
-export function chemDrawInRTF(rtf) {
+/** Every chemical drawing embedded in Rich Text, as .cdx files, in order. */
+export function cdxInRTF(rtf) {
   const out = [];
   for (const [, hex] of rtf.matchAll(/\{\\\*\\objdata\s*([0-9a-fA-F\s]+)\}/g)) {
     const digits = hex.replace(/\s+/g, '');
@@ -59,7 +59,7 @@ export function chemDrawInRTF(rtf) {
     let p = 8;
     for (let k = 0; k < 3 && p + 4 <= bytes.length; k++) p += 4 + v.getUint32(p, true);
     if (p + 4 > bytes.length) continue;
-    const size = v.getUint32(p, true), cdx = chemDrawInCompoundFile(bytes.subarray(p + 4, p + 4 + size));
+    const size = v.getUint32(p, true), cdx = cdxInCompoundFile(bytes.subarray(p + 4, p + 4 + size));
     if (cdx) out.push(cdx);
   }
   return out;

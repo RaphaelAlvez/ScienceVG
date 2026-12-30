@@ -1,4 +1,4 @@
-// ScienceVG document -> CDXML, ChemDraw's text format.
+// ScienceVG document -> CDXML, the text form of the CDX drawing format.
 import { ELEMENTS, parseLabel, orientUnits } from '../../src/core/chem.js';
 import { adjacency, hCount, components, FONTS } from '../../src/core/model.js';
 import { layoutLabel, layoutText, textWidth, markSpots, atomColor, chargeOf, esc, crossings } from '../../src/core/render.js';
@@ -25,12 +25,12 @@ export function toCDXML(doc, title = 'Drawing') {
     ids = {},
     colors = ['#ffffff', '#000000', '#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
   let n = 1, z = 1;
-  // ChemDraw wants numbers as ids; every document id gets one the first time it is used.
+  // The format wants numbers as ids; every document id gets one the first time it is used.
   const id = k => ids[k] ||= n++, fresh = () => n++;
   // Position of a colour in the colour table, which starts at 2. Black is the default and left out.
   const col = c => {
     if (!c) return undefined;
-    c = c.toLowerCase().slice(0, 7); // ChemDraw has no transparency
+    c = c.toLowerCase().slice(0, 7); // the format has no transparency
     if (c === '#000000') return undefined;
     let i = colors.indexOf(c);
     if (i < 0) i = colors.push(c) - 1;
@@ -40,7 +40,7 @@ export function toCDXML(doc, title = 'Drawing') {
     run = (t, face, size, font, c) => t ? tag('s', { font: fontId(font), size: f2(size), face: face || undefined, color: col(c) ?? 0 }, esc(t)) : '';
   let out = '';
   for (const o of Object.values(doc.objects)) if (o.back) out += object(o);
-  // Bonds keep their order, so ChemDraw puts the same bond on top where two cross, and leaves a gap in the other.
+  // Bonds keep their order, so a reader puts the same bond on top where two cross, and leaves a gap in the other.
   const bondBase = z, bondOrder = new Map(Object.keys(doc.bonds).map((k, i) => [k, i])), over = crossings(doc), crossing = new Map();
   z += bondOrder.size;
   for (const [under, tops] of over) for (const t of tops) {

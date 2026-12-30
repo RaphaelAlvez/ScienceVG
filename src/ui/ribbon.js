@@ -4,10 +4,11 @@ import { esc } from '../core/render.js';
 import { icon } from './icons.js';
 import { $, h, withKeys } from './dom.js';
 import { captionStyle, setCaptionStyle } from '../app/caption-style.js';
-import { elementChips, elementEvents } from '../app/elements.js';
+import { elementChips, groupChips, elementEvents } from '../app/elements.js';
 import { copyAsItems } from './copy-as.js';
 import { symbolPanel } from './symbols.js';
-import { itemMenu, menu, colorMenu, periodicMenu, inkActions, highlightActions, SOFT } from './menus.js';
+import { itemMenu, menu, colorMenu, popup, periodicMenu, inkActions, highlightActions, SOFT } from './menus.js';
+import { TABLE_STYLES, styleOf } from '../core/table.js';
 import { styleSample } from './thumbnails.js';
 import { showStyleDialog } from './style-dialog.js';
 import { showFileScreen } from './file-screen.js';
@@ -17,7 +18,6 @@ function selectionColor(editor) {
   const colors = new Set([...editor.picked()].map(id => (editor.doc.atoms[id] || editor.doc.bonds[id] || editor.doc.objects[id])?.color || '#000000'));
   return colors.size === 1 ? [...colors][0] : null;
 }
-const GROUP_CHIPS = ['Me', 'Et', 'iPr', 'tBu', 'Ph', 'Bn', 'OMe', 'OH', 'CO2H', 'CO2Me', 'CN', 'NO2', 'CF3', 'Boc', 'Cbz', 'TMS', 'TBS', 'Ts', 'R', 'X'];
 const FONT_SIZES = [6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48];
 const ALIGNMENTS = [['Left', 'left'], ['Centre', 'center'], ['Right', 'right'], ['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom'], ['Distribute across', 'distH'], ['Distribute down', 'distV']];
 
@@ -35,7 +35,7 @@ export function buildRibbon(app) {
   /** A button for a command. `look`: big, small (default) or bare (no text). */
   function command(id, { look = 'small', label } = {}) {
     const c = registry.action(id), text = label || c.name;
-    const el = h('button', { className: look === 'big' ? 'big' : 'small', title: withKeys(text, registry.keysFor(id)), ariaLabel: text, html: icon(c.icon) + (look === 'bare' ? '' : `<span>${esc(text)}</span>`), onclick: () => app.run(id) });
+    const el = h('button', { className: look === 'big' ? 'big' : 'small', title: withKeys(text, registry.keysFor(id)), ariaLabel: text, html: icon(c.icon) + (look === 'bare' ? '' : `<span>${esc(text)}</span>`), onclick: e => app.run(id, { el: e.currentTarget }) });
     return live(el, () => {
       if (c.active) el.setAttribute('aria-pressed', c.active(app));
       if (c.enabled) el.disabled = !c.enabled(app);
@@ -52,7 +52,7 @@ export function buildRibbon(app) {
     const el = h('button', { className: look === 'big' ? 'big' : 'small', title: label, ariaLabel: label, html: icon(ic) + (look === 'bare' ? '' : `<span>${esc(label)}</span>`), onclick: () => run(el) });
     return active ? live(el, () => el.setAttribute('aria-pressed', !!active())) : el;
   };
-  const chips = labels => stack(...labels.map(label => {
+  const chips = (labels, rows = 2) => h('div', { className: 'stack', style: `--rows:${rows}` }, ...labels.map(label => {
     const el = h('button', { className: 'chip', textContent: label, title: `Place or apply ${label}`, onclick: () => app.run(`atom.label ${label}`, { button: true }) });
     return live(el, () => el.setAttribute('aria-pressed', editor.tool.t === 'atom' && editor.tool.el === label));
   }));
@@ -98,26 +98,35 @@ export function buildRibbon(app) {
         colorButton('Colour', 'style.color', 'color', () => selectionColor(editor) || editor.color || '#000000', { actions: inkActions(app) }),
         colorButton('Highlight', 'style.highlight', 'highlight', () => editor.brush.highlight, () => ({ none: 'No highlight', colors: SOFT, actions: highlightActions(app) })),
         colorButton('Fill', 'style.ringFill', 'ring', () => editor.brush.ring, { none: 'No fill', colors: SOFT })),
-      group('Structure', command('structure.clean', { look: 'big' }), command('structure.check', { look: 'big' }), command('structure.formula', { look: 'big' }), command('structure.compound', { look: 'big' }), command('structure.circle', { look: 'big' })),
+      group('Structure', command('structure.clean', { look: 'big' }),
+        stack(command('structure.check'), command('structure.formula'), command('structure.compound', { label: 'Compound' }), command('structure.circle', { label: 'Delocalize' }))),
       group('Arrange',
-        stack(command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.rotateBy'), command('arrange.flipHorizontal'), command('arrange.flipVertical'), command('arrange.front'), command('arrange.back')),
-        stack(command('arrange.group'), command('arrange.ungroup')),
+        h('div', { className: 'stack', style: '--rows:3' },
+          command('arrange.rotateLeft'), command('arrange.rotateRight'), command('arrange.rotateBy'),
+          command('arrange.flipHorizontal', { label: 'Flip across' }), command('arrange.flipVertical', { label: 'Flip down' }), command('arrange.front', { label: 'To front' }),
+          command('arrange.back', { label: 'To back' }), command('arrange.group'), command('arrange.ungroup')),
         special('Align', 'align', el => menu(el, ALIGNMENTS.map(([label, how]) => [label, () => app.run(`arrange.align ${how}`)])), { look: 'big' })),
       group('Select', stack(command('edit.selectAll'), command('edit.delete'))),
     ],
     Insert: () => [
       group('Text', tool('text', 'big'), special('Symbol', 'symbol', el => symbolPanel(app, el), { look: 'big' })),
       group('Pictures', command('picture.insert', { look: 'big' })),
+      group('Table', command('insert.table', { look: 'big' })),
       group('Arrows', stack(...['forward', 'open', 'resonance', 'equilibrium', 'reversible', 'retro', 'dashed', 'failed', 'curved', 'fishhook'].map(k => tool('arrow.' + k)))),
       group('Shapes', stack(...['shape.circle', 'shape.ellipse', 'shape.rect', 'shape.round', 'arrow.line'].map(k => tool(k)))),
       group('Brackets', ...['square', 'round', 'curly'].map(k => tool('bracket.' + k, 'big'))),
+      group('Orbitals', h('div', { className: 'stack', style: '--rows:3' }, ...['s', 'p', 'sp3', 'lobe', 'd', 'dz2'].map(k => tool('orbital.' + k)))),
     ],
     Structure: () => [
-      group('Elements', chips(elementChips()), special('All', 'periodic', el => periodicMenu(el, symbol => app.run(`atom.label ${symbol}`, { button: true })), { look: 'big' })),
-      group('Groups', chips(GROUP_CHIPS)),
-      group('Abbreviations', command('abbreviation.library', { look: 'big', label: 'Browse' }), stack(command('abbreviation.expand', { label: 'Expand' }), command('abbreviation.contract', { label: 'Shorten' }))),
-      group('Rings', stack(...['benzene', 'chair', '3', '4', '5', '6', '7', '8'].map(k => tool('ring.' + k)))),
+      group('Elements', chips(elementChips(), 3), special('All', 'periodic', el => periodicMenu(el, symbol => app.run(`atom.label ${symbol}`, { button: true })), { look: 'big' })),
+      group('Groups', chips(groupChips(), 3),
+        command('abbreviation.library', { look: 'big', label: 'Browse' }),
+        h('div', { className: 'stack', style: '--rows:3' },
+          command('abbreviation.expand', { label: 'Expand' }), command('abbreviation.contract', { label: 'Shorten' }), command('atom.attach', { label: 'Open end' }))),
+      group('Rings', h('div', { className: 'stack', style: '--rows:3' }, ...['benzene', 'chair', '3', '4', '5', '6', '7', '8'].map(k => tool('ring.' + k)))),
       group('Electrons', stack(...['plus', 'minus', 'circledPlus', 'circledMinus'].map(k => tool('charge.' + k)), tool('electrons.radical'), tool('electrons.lone'))),
+      group('Orbitals', h('div', { className: 'stack', style: '--rows:3' },
+        ...['p', 'sp3', 'lobe', 's', 'd', 'dz2'].map(k => tool('orbital.' + k)))),
     ],
     Design: () => [
       group('Drawing style',
@@ -157,7 +166,79 @@ export function buildRibbon(app) {
 
   /* =================== tabs that come with the selection =================== */
   const pictureSelected = () => editor.selected('objects').some(o => o.kind === 'image');
+  const tableSelected = () => editor.selected('objects').some(o => o.type === 'table');
+  const theTable = () => editor.selected('objects').find(o => o.type === 'table');
+  const cellLook = what => { const held = editor.cellsHeld?.(); if (!held) return null; const [r, c] = held.keys[0].split(',').map(Number); return (held.table.look?.[`${r},${c}`] || {})[what]; };
+  /** A little picture of what each ready-made style looks like, in a gallery like the ones in a word processor. */
+  const stylePicture = s => {
+    const w = 46, h = 30, rows = 4, step = h / rows, line = (y, heavy) => `<path d="M1 ${y}H${w - 1}" stroke="currentColor" stroke-width="${heavy ? 1.4 : 0.7}"/>`;
+    let bg = '', rules = '', text = '';
+    if (s.headFill) bg += `<rect x="1" y="1" width="${w - 2}" height="${step - 1}" fill="#cfdde6"/>`;
+    if (s.band) for (let r = 1; r < rows; r += 2) bg += `<rect x="1" y="${1 + r * step}" width="${w - 2}" height="${step - 1}" fill="#eef2f4"/>`;
+    if (s.rules === 'grid') { for (let r = 0; r <= rows; r++) rules += line(1 + r * step); for (let c = 0; c <= 3; c++) rules += `<path d="M${1 + c * (w - 2) / 3} 1V${1 + rows * step}" stroke="currentColor" stroke-width="0.7"/>`; }
+    else if (s.rules === 'rows') for (let r = 0; r <= rows; r++) rules += line(1 + r * step);
+    else if (s.rules === 'book') { rules += line(1, true) + line(1 + step) + line(1 + rows * step, true); }
+    for (let r = 0; r < rows; r++) for (let c = 0; c < 3; c++)
+      text += `<rect x="${4 + c * (w - 8) / 3}" y="${1 + r * step + step / 2 - 1.2}" width="${(w - 8) / 3 - 4}" height="2.4" rx="1" fill="currentColor" opacity="${r === 0 ? 0.75 : 0.35}"/>`;
+    return `<svg viewBox="0 0 ${w} ${h + 2}" width="${w}" height="${h + 2}" aria-hidden="true">${bg}${rules}${text}</svg>`;
+  };
+  /** A little picture of one border choice, as a spreadsheet draws them: the block, with the sides it would add. */
+  const borderPicture = sides => {
+    const w = 20, h = 16, g = `stroke="currentColor" stroke-width="${sides.includes('!') ? 2.6 : 1.4}"`;
+    const faint = `<path d="M1 1h${w - 2}v${h - 2}h${-(w - 2)}z" stroke="currentColor" stroke-width="0.6" stroke-dasharray="1.5 1.5" fill="none" opacity="0.45"/><path d="M${w / 2} 1V${h - 1}M1 ${h / 2}H${w - 1}" stroke="currentColor" stroke-width="0.5" stroke-dasharray="1.5 1.5" opacity="0.45"/>`;
+    let on = '';
+    if (sides.includes('t')) on += `<path d="M1 1H${w - 1}" ${g}/>`;
+    if (sides.includes('b')) on += `<path d="M1 ${h - 1}H${w - 1}" ${g}/>`;
+    if (sides.includes('l')) on += `<path d="M1 1V${h - 1}" ${g}/>`;
+    if (sides.includes('r')) on += `<path d="M${w - 1} 1V${h - 1}" ${g}/>`;
+    if (sides.includes('+')) on += `<path d="M${w / 2} 1V${h - 1}M1 ${h / 2}H${w - 1}" ${g}/>`;
+    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${faint}${on}</svg>`;
+  };
+  const BORDERS = [
+    ['none', '', 'No borders', 'Take the lines off these cells, and off the sides they share with their neighbours'],
+    ['all', 'trbl+', 'Every cell', 'A line round every cell of the block'],
+    ['outside', 'trbl', 'Outside', 'A line round the outside of the block, leaving the lines inside it alone'],
+    ['thick', 'trbl!', 'Thick outside', 'A heavier line round the outside of the block'],
+    ['top', 't', 'Top', 'Add a line along the top of the block'],
+    ['bottom', 'b', 'Bottom', 'Add a line along the bottom of the block'],
+    ['left', 'l', 'Left', 'Add a line down the left of the block'],
+    ['right', 'r', 'Right', 'Add a line down the right of the block'],
+  ];
+  const borderButton = () => {
+    const el = h('button', { className: 'small', title: 'Borders of the cells you hold', ariaLabel: 'Borders',
+      html: borderPicture('trbl+') + '<span>Borders</span>',
+      onclick: () => popup(el, h('div', { className: 'gallery-grid borders' }, ...BORDERS.map(([how, sides, label, says]) => h('button', {
+        className: 'tile', title: says, html: borderPicture(sides) + `<span>${esc(label)}</span>`,
+        onclick: () => app.run(`cell.border ${how}`),
+      })))) });
+    return live(el, () => { el.disabled = !editor.cellsHeld?.(); });
+  };
+  const styleGallery = () => {
+    const el = h('button', { className: 'big gallery', title: 'How the whole table looks', html: '<span class="preview"></span><span>Styles</span>',
+      onclick: () => popup(el, h('div', { className: 'gallery-grid' }, ...TABLE_STYLES.map(s => h('button', {
+        className: 'tile', title: s.name, html: stylePicture(s) + `<span>${esc(s.name)}</span>`,
+        'aria-pressed': styleOf(theTable() || {}) === s.id ? 'true' : 'false',
+        onclick: () => app.run(`table.style ${s.id}`),
+      })))) });
+    return live(el, () => {
+      const t = theTable();
+      const now = TABLE_STYLES.find(s => s.id === styleOf(t || {})) || TABLE_STYLES[1];
+      el.querySelector('.preview').innerHTML = stylePicture(now);
+      el.title = `How the whole table looks — ${now.name}`;
+    });
+  };
   const CONTEXT = {
+    Table: { when: tableSelected, build: () => [
+      group('Style', styleGallery(), command('table.heading', { look: 'small' })),
+      group('Styling', h('div', { className: 'stack', style: '--rows:2' },
+        command('cell.align left', { look: 'bare' }), command('cell.bold', { look: 'bare' }),
+        command('cell.align center', { look: 'bare' }), command('cell.italic', { look: 'bare' }),
+        command('cell.align right', { look: 'bare' }), command('cell.plain', { look: 'bare' })),
+        borderButton(), colorButton('Shade', 'cell.fill', 'cellfill', () => cellLook('fill') || '#e8eef2', { clear: 'No shading' })),
+      group('Rows and columns', h('div', { className: 'stack', style: '--rows:2' },
+        command('table.addRow'), command('table.removeRow'), command('table.addCol'), command('table.removeCol'))),
+      group('Size', command('table.fit', { look: 'big' }), stack(command('table.size 1'), command('table.size -1'))),
+    ] },
     Picture: { when: pictureSelected, build: () => [
       group('Adjust', command('picture.adjust', { look: 'big' }), stack(command('picture.grey'), command('picture.clearWhite'))),
       group('Crop', command('picture.crop', { look: 'big' })),
@@ -173,7 +254,7 @@ export function buildRibbon(app) {
     for (const t of registry.tabs.values()) {
       let on = false;
       try { on = t.when(app); } catch { /* a plugin's test failed: leave its tab out */ }
-      if (on) out[t.name] = () => t.groups.map(g => group(g.title, ...g.items.map(item => {
+      if (on) out[t.name] = () => t.groups.map(g => group(g.title, ...(typeof g.items === 'function' ? g.items() : g.items).map(item => {
         const { id, look = 'big' } = typeof item === 'string' ? { id: item } : item;
         return registry.buttons.has(id) ? tool(id, look) : registry.commands.has(id) ? command(id, { look }) : null;
       }).filter(Boolean)));

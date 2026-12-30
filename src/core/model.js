@@ -30,6 +30,7 @@ import { elementColor, implicitH, overValent, parseLabel, masses, add, monoMass,
 import { parseSmiles, smilesFormula } from './smiles.js';
 import { completeArrow, SHAFTS, HEADS } from './arrow.js';
 import { cleanEdits } from './picture-edits.js';
+import { TABLE_RULES, ALIGNMENTS, CELL_LOOKS, SIDES, MAX_COLS, MAX_ROWS, fixBox } from './table.js';
 
 /** Drawing styles. Lengths are in points; bondSpacing is a percentage of the bond length. */
 export const PRESETS = {
@@ -88,6 +89,9 @@ export function setBond(b, props, from) {
   }
 }
 
+/** The orbital shapes. Each is drawn along its own direction (`turn`, degrees clockwise), unlike the other shapes. */
+export const ORBITALS = ['orb-s', 'orb-p', 'orb-sp3', 'orb-lobe', 'orb-d', 'orb-dz2'];
+
 /** Add a caption, arrow, shape or bracket and return it. Missing arrow settings are filled in. */
 export function addObject(doc, o) {
   if (o.type === 'shape' && o.kind === 'line') o = { ...o, type: 'arrow', head: 'none' }; // a line is an arrow without heads
@@ -113,6 +117,10 @@ export function adjacency(doc) {
 export const bondSum = nbrs => nbrs.reduce((s, n) => s + (n.b.type === 'dative' || n.b.type === 'dot' ? 0 : n.b.order), 0);
 
 /** Hydrogens on an atom: the number the user fixed, or the automatic one. */
+// A dot, lone pair or charge sits at an angle (degrees), or at an offset { x, y } from its atom when placed freely.
+const okSpot = s => Number.isFinite(s) || (s && Number.isFinite(s.x) && Number.isFinite(s.y) && Math.hypot(s.x, s.y) < 500);
+const cleanSpot = s => Number.isFinite(s) ? Math.round(s * 10) / 10 : { x: s.x, y: s.y };
+
 export const hCount = (a, nbrs) => a.el === '*' || a.attach || a.centre ? 0 : a.h ?? implicitH(a.el, a.charge, a.radical, bondSum(nbrs));
 
 /** Does the atom have too many bonds? */
@@ -243,6 +251,8 @@ export function pruneRings(doc, adj = adjacency(doc)) {
   for (const r of Object.values(doc.rings)) if (!ringClosed(r, adj)) delete doc.rings[r.id];
 }
 
+/** An orbital can be hooked onto an atom; it then follows the atom and goes when the atom goes. */
+export const canCarryOrbital = (doc, id) => !!doc.atoms[id];
 /** Captions can belong to atoms and arrows. */
 export const canCarryText = (doc, id) => !!doc.atoms[id] || doc.objects[id]?.type === 'arrow';
 /** The captions that belong to any of these ids. */
@@ -359,6 +369,41 @@ export function kekulize(doc) {
 }
 
 /** Coerce anything read from a file or clipboard into a well-formed document. */
+/** How single cells, whole rows ("3,*") and whole columns ("*,2") are to look, kept only where they still fit. */
+function cellLooks(raw, rows, cols) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const [key, one] of Object.entries(raw)) {
+    const [r, c] = String(key).split(',');
+    const fits = (v, n) => v === '*' || (Number(v) >= 0 && Number(v) < n);
+    if (!fits(r, rows) || !fits(c, cols) || !one || typeof one !== 'object') continue;
+    const kept = {};
+    for (const what of CELL_LOOKS) {
+      if (one[what] === undefined) continue;
+      if (what === 'align') { if (ALIGNMENTS.includes(one[what])) kept.align = one[what]; }
+      else if (what === 'edges') { const e = [...new Set(String(one[what]).split(''))].filter(s => SIDES.includes(s)).join(''); if (e) kept.edges = e; }
+      else if (what === 'bold' || what === 'italic' || what === 'underline' || what === 'strike' || what === 'heavy') kept[what] = one[what] === true;
+      else if (typeof one[what] === 'string' && /^#[0-9a-f]{3,8}$/i.test(one[what])) kept[what] = one[what];
+    }
+    if (Object.keys(kept).length) out[`${r},${c}`] = kept;
+  }
+  return out;
+}
+
+/** The drawings in a table's cells: each is a whole document, kept only where there is a cell to hold it. */
+function cellParts(raw, rows, cols) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const [key, part] of Object.entries(raw)) {
+    const [r, c] = String(key).split(',').map(Number);
+    if (!(r >= 0 && r < rows && c >= 0 && c < cols) || !part || typeof part !== 'object') continue;
+    const doc = normalize(part);
+    for (const o of Object.values(doc.objects)) if (o.type === 'table') delete doc.objects[o.id]; // no table inside a table
+    if (Object.keys(doc.atoms).length || Object.keys(doc.objects).length) out[`${r},${c}`] = doc;
+  }
+  return out;
+}
+
 export function normalize(raw) {
   if (!raw || typeof raw !== 'object' || !raw.atoms || !raw.style) throw new Error('This file has no editable drawing in it.');
   if (raw.version > 1) throw new Error('This file was made with a newer version of ScienceVG.');
@@ -388,8 +433,8 @@ export function normalize(raw) {
         : Math.max(0, Math.round(num(a.h))), show: a.show === 'dot' || a.show === 'hide' ? a.show : !!a.show, color: col(a.color), hl: col(a.hl),
         ...(/^[−-]?(0|[IVX]{1,6})$/.test(a.ox) && { ox: a.ox }), ...(a.brackets && { brackets: true }), ...(a.quiet && { quiet: true }), ...(a.qFree && { qFree: true }),
         ...(a.qAt && Number.isFinite(a.qAt.x) && Number.isFinite(a.qAt.y) && Math.hypot(a.qAt.x, a.qAt.y) < 500 && { qAt: { x: a.qAt.x, y: a.qAt.y } }),
-        ...(Array.isArray(a.spots) && a.spots.length <= 12 && a.spots.every(Number.isFinite) && { spots: a.spots.map(t => Math.round(t * 10) / 10) }),
-        smiles: a.label ? validSmiles(a.smiles) : null, ...(groupName(a.group) && { group: groupName(a.group) }), ...(a.attach && !a.label && { attach: true })
+        ...(Array.isArray(a.spots) && a.spots.length <= 12 && a.spots.every(okSpot) && { spots: a.spots.map(cleanSpot) }),
+        smiles: a.label ? validSmiles(a.smiles) : null, ...(groupName(a.group) && { group: groupName(a.group) }), ...(a.attach && !a.label && { attach: true }), ...(a.hlRound && { hlRound: true })
     }).id;
   }
   if (raw.style.colorByElement) for (const a of Object.values(d.atoms)) a.color ||= elementColor(a); // this used to be a setting of the document
@@ -412,7 +457,7 @@ export function normalize(raw) {
   pruneRings(d);
   const objects = new Map();
   for (const o of Object.values(raw.objects || {})) {
-    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket'], null), color: col(o.color), hl: col(o.hl), back: !!o.back, ...(groupName(o.group) && { group: groupName(o.group) }) };
+    const c = { type: pick(o.type, ['text', 'arrow', 'shape', 'bracket', 'table'], null), color: col(o.color), hl: col(o.hl), back: !!o.back, ...(groupName(o.group) && { group: groupName(o.group) }) };
     if (!c.type) continue;
     const data = plainData(o.data);
     if (data) c.data = data;
@@ -432,8 +477,25 @@ export function normalize(raw) {
         dash: !!arrow.dash, cross: !!arrow.cross, bend: num(arrow.bend)
       });
     }
-    if (c.type === 'shape')
-      Object.assign(c, { kind: pick(o.kind, ['rect', 'round', 'ellipse', 'line', 'path', 'image'], 'rect'), fill: col(o.fill) });
+    if (c.type === 'table') { // a grid of plain cells: the columns and rows decide the box, so it is rebuilt from them
+      const cols = (Array.isArray(o.cols) ? o.cols : []).slice(0, MAX_COLS).map(w => Math.max(4, num(w, 54)));
+      const rows = (Array.isArray(o.rows) ? o.rows : []).slice(0, MAX_ROWS).map(h => Math.max(4, num(h, 16)));
+      if (!cols.length || !rows.length) continue;
+      const cells = rows.map((_, r) => cols.map((__, k) => str(Array.isArray(o.cells?.[r]) ? o.cells[r][k] : '').slice(0, 200)));
+      Object.assign(c, {
+        cols, rows, cells, head: Math.min(rows.length, Math.max(0, Math.round(num(o.head, 0)))),
+        align: cols.map((_, k) => pick(o.align?.[k], ALIGNMENTS, 'left')), rules: pick(o.rules, TABLE_RULES, 'book'),
+        size: Math.max(1, num(o.size, 10)), font: pick(o.font, FONTS, 'Arial'), chem: o.chem !== false,
+        pad: Math.max(0, num(o.pad, 4)), band: o.band === true, headFill: col(o.headFill),
+        parts: cellParts(o.parts, rows.length, cols.length), look: cellLooks(o.look, rows.length, cols.length),
+      });
+      fixBox(c);
+    }
+    if (c.type === 'shape') {
+      const kind = pick(o.kind, ['rect', 'round', 'ellipse', 'line', 'path', 'image', ...ORBITALS], 'rect');
+      Object.assign(c, { kind, fill: col(o.fill), ...(ORBITALS.includes(kind) && { turn: ((num(o.turn) % 360) + 360) % 360 }),
+        ...(kind === 'round' && Number.isFinite(o.round) && { round: Math.min(50, Math.max(0, num(o.round))) }) });
+    }
     if (c.kind === 'path') {
       if (!Array.isArray(o.pts) || o.pts.length < 8 || o.pts.length > 20000 || o.pts.length % 6 !== 2) continue;
       Object.assign(c, { pts: o.pts.map(v => num(v)), closed: !!o.closed, head: pick(o.head, [1, 2], 0), tail: pick(o.tail, [1, 2], 0) });
@@ -449,7 +511,11 @@ export function normalize(raw) {
     objects.set(o, made);
     if (o.id) map[o.id] = made.id;
   }
-  for (const [o, made] of objects) if (made.type === 'text' && o.on !== o.id && canCarryText(d, map[o.on])) made.on = map[o.on];
+  for (const [o, made] of objects) { // captions belong to an atom or an arrow, orbitals only to an atom
+    if (!o.on || o.on === o.id) continue;
+    const host = map[o.on];
+    if (made.type === 'text' ? canCarryText(d, host) : ORBITALS.includes(made.kind) && !!d.atoms[host]) made.on = host;
+  }
   for (const [, made] of objects) if (made.compound && !d.atoms[made.on]) delete made.compound; // a compound label belongs to a structure
   for (const [o, made] of objects) if (o.link && o.link !== o.id && d.objects[map[o.link]]) made.link = map[o.link]; // what a plugin's part belongs to
   return d;
@@ -484,7 +550,7 @@ export function fontProblems(doc) {
   const most = list => { const n = new Map(); for (const v of list) n.set(v, (n.get(v) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0]; };
   const labels = Object.values(doc.atoms).filter(a => a.el !== 'C' || a.label).length;
   const font = most([...Array(labels).fill(doc.style.font), ...texts.map(o => o.font)]) || doc.style.font;
-  const free = texts.filter(o => !o.on || o.compound), size = most(free.map(o => o.size));
+  const free = texts.filter(o => (!o.on || o.compound) && !o.quiet), size = most(free.map(o => o.size));
   const odd = texts.filter(o => !o.quiet && (o.font !== font || (free.includes(o) && Math.abs(o.size - size) > 0.01))).map(o => o.id);
   return { font, size, odd };
 }
@@ -495,6 +561,7 @@ export function fontProblems(doc) {
  */
 export function problemOf(a, nbrs) {
   if (a.centre) return null;
+  if (a.attach) return (nbrs || []).length > 1 ? { text: `An attachment point stands for one bond, but this one has ${nbrs.length}. Attach the group to a single bond.` } : null;
   if (!a.label) return isOver(a, nbrs || []) ? { text: `${a.el} has more bonds than it can make.` } : null;
   const p = parseLabel(a.label);
   if (!p.ok) return a.smiles ? null : { text: `ScienceVG cannot read "${a.label}", so it is left out of formulas.` };

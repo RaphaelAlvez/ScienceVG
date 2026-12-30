@@ -44,6 +44,13 @@ export const VALENCE = {
   Se: [2, 4, 6], Br: [1, 3, 5, 7], Te: [2, 4, 6], I: [1, 3, 5, 7]
 };
 
+const NOBLE = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe', 'Rn']);
+/**
+ * Elements drawn with a coordination shape rather than the usual organic angles: everything with no fixed valence
+ * above, which is the metals and the metalloids, plus M, the placeholder for "some metal".
+ */
+export const isMetal = el => el === 'M' || (!!ELEMENTS[el] && !VALENCE[el] && !NOBLE.has(el));
+
 /** The same for an atom with charge q, or null for elements without fixed rules (metals). */
 function allowed(el, q) {
   const v = VALENCE[el];

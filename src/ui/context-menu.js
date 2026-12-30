@@ -14,6 +14,7 @@ import { elementChips } from '../app/elements.js';
 import { BOND_TYPES, FONTS, components, adjacency, setAtomText, setBond, ringsWithin, ringFill } from '../core/model.js';
 import { SHAFTS, HEADS, ARROW_KINDS, arrowKind, setArrowKind, reverseArrow } from '../core/arrow.js';
 import { setCharge, unitsOf, sideOf } from '../core/edit.js';
+import { cellHit, lookAt, TABLE_STYLES, styleOf } from '../core/table.js';
 import { chargeOf, labelVisible } from '../core/render.js';
 import { hitTest, ringAt } from '../app/hit-testing.js';
 import { $, h, field, numberField } from './dom.js';
@@ -124,6 +125,7 @@ function arrowItems(app, arrows) {
     arrows.length === 1 && { label: has(1) ? 'Edit the text above…' : 'Add text above…', icon: 'text', run: () => app.run('arrow.text above') },
     arrows.length === 1 && { label: has(-1) ? 'Edit the text below…' : 'Add text below…', icon: 'text', run: () => app.run('arrow.text below') },
     command(app, 'arrow.break'),
+    arrows.length === 1 && command(app, 'structure.reaction'),
     null,
     {
       label: 'Arrow type', items: Object.keys(ARROW_KINDS).map(k => {
@@ -148,6 +150,47 @@ function shapeItems(app, shapes) {
     drawn.every(o => o.kind === 'ellipse') && { label: 'Break into two arrows', icon: 'cut', run: () => app.run('arrow.break') },
   ];
 }
+function tableItems(app, tables) {
+  const one = tables.length === 1 && tables[0];
+  if (!one) return [{ label: 'Fit the columns', icon: 'full', run: () => app.run('table.fit') }];
+  const here = app.editor.lastPoint && cellHit(one, app.editor.lastPoint); // the cell the menu was opened on
+  const where = here ? ` (row ${here.row + 1}, column ${here.col + 1})` : '';
+  // the menu was opened over a cell, so that cell is the one its cell items work on, unless a block is held
+  const held = app.editor.cellsHeld();
+  if (here && (!held || !held.keys.includes(`${here.row},${here.col}`))) {
+    app.editor.cells = { id: one.id, keys: [`${here.row},${here.col}`] };
+    app.editor.drawOverlay();
+  }
+  const many = (app.editor.cellsHeld()?.keys.length ?? 1) > 1;
+  const these = many ? 'these cells look' : 'this cell looks';
+  return [
+    { label: many ? 'Type in the first of them' : 'Type in this cell', icon: 'text', run: () => here && app.editor.editTableCell(one.id, here.row, here.col) },
+    ...(here && one.parts?.[`${here.row},${here.col}`] ? [command(app, 'table.liftPart')] : []),
+    { label: `Add${where}`, items: () => [command(app, `table.addRow${here ? ' ' + here.row : ''}`), command(app, `table.addCol${here ? ' ' + here.col : ''}`)] },
+    { label: `Delete${where}`, items: () => [command(app, `table.removeRow${here ? ' ' + here.row : ''}`), command(app, `table.removeCol${here ? ' ' + here.col : ''}`)] },
+    {
+      label: `How ${these}`,
+      items: () => [
+        ...['left', 'center', 'right'].map(a => ({ ...command(app, `cell.align ${a}`), icon: null, checked: onCells(app, l => l.align === a) })),
+        { ...command(app, 'cell.bold'), icon: null, checked: onCells(app, l => l.bold === true) },
+        { ...command(app, 'cell.italic'), icon: null, checked: onCells(app, l => l.italic === true) },
+        { label: 'Borders', icon: null, items: () => ['none', 'all', 'outside', 'thick', 'top', 'bottom', 'left', 'right'].map(how => ({ ...command(app, `cell.border ${how}`), icon: null })) },
+        colorItem('Shade…', null, null, c => app.run(`cell.fill ${c || ''}`), { none: 'No shading' }),
+        colorItem('Colour of the writing…', null, null, c => app.run(`cell.color ${c || ''}`), { none: 'As the table is' }),
+        command(app, 'cell.plain'),
+      ],
+    },
+    { label: 'Table style', items: () => TABLE_STYLES.map(s => ({ ...command(app, `table.style ${s.id}`), icon: null, checked: styleOf(one) === s.id })) },
+    { label: here ? `Line up column ${here.col + 1}` : 'Line up', items: () => ['left', 'center', 'right'].map(a => ({ ...command(app, `table.align ${a}${here ? ' ' + here.col : ''}`), icon: null, checked: here ? one.align[here.col] === a : one.align.every(x => x === a) })) },
+    { ...command(app, 'table.heading'), checked: one.head > 0 },
+    command(app, 'table.fit'),
+  ];
+}
+/** Is this true of every cell held? */
+const onCells = (app, test) => {
+  const held = app.editor.cellsHeld();
+  return !!held && held.keys.every(key => { const [r, c] = key.split(',').map(Number); return test(lookAt(held.table, r, c)); });
+};
 function bracketItems(app, brackets) {
   const { change, choices } = forEachOf(app, 'objects', brackets);
   return [
@@ -210,7 +253,7 @@ function selectionItems(app, at) {
   // One section for each kind of thing. With several kinds selected, each becomes a submenu.
   const sections = [
     [atoms, 'atom', atomItems], [bonds, 'bond', bondItems], [ofType('arrow'), 'arrow', arrowItems],
-    [ofType('shape'), 'shape', shapeItems], [ofType('bracket'), 'bracket', bracketItems], [ofType('text'), 'caption', textItems],
+    [ofType('shape'), 'shape', shapeItems], [ofType('table'), 'table', tableItems], [ofType('bracket'), 'bracket', bracketItems], [ofType('text'), 'caption', textItems],
   ].filter(([list]) => list.length);
   const own = sections.length === 1 ? sections[0][2](app, sections[0][0], at) : sections.map(([list, word, make]) => ({ label: plural(list.length, word), items: () => make(app, list, at) }));
 
@@ -283,6 +326,7 @@ export function listenToRightClicks(app) {
 /** `p` is the place on the page, `at` the same place in the window. */
 function openAt(app, p, at) {
   const { editor } = app, { doc } = editor, before = new Set(editor.sel), ring = ringAt(doc, p);
+  editor.lastPoint = p; // so a table command knows which cell the menu was opened on
   let hit = hitTest(doc, p, editor.k);
   if (ring && hit?.type === 'obj' && doc.objects[hit.id].back) hit = null; // the ring is in front of that object
   // Inside the selection the menu is about all of it. Anywhere else, what is clicked gets selected first.
